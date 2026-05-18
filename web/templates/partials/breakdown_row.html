@@ -1,0 +1,24 @@
+{{define "partials/breakdown_row.html"}}
+<li class="flex items-center justify-between bg-white rounded border px-3 py-2 text-sm">
+  <div>
+    <span class="font-medium">{{.Title}}</span>
+    {{if .Description}}<span class="text-gray-500 ml-2">{{.Description}}</span>{{end}}
+  </div>
+  <div class="flex items-center gap-2">
+    {{if eq (print .Status) "pending"}}
+      <span class="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">pending</span>
+    {{else if eq (print .Status) "in_progress"}}
+      <span class="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700">in progress</span>
+    {{else if eq (print .Status) "completed"}}
+      <span class="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700">completed</span>
+    {{end}}
+    <button hx-delete="/breakdowns/{{.ID}}"
+            hx-target="closest li"
+            hx-swap="outerHTML"
+            hx-confirm="Delete this breakdown?"
+            class="text-red-500 hover:text-red-700 text-xs px-2 py-0.5 rounded hover:bg-red-50">
+      Delete
+    </button>
+  </div>
+</li>
+{{end}}

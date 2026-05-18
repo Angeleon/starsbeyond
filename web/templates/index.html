@@ -1,0 +1,52 @@
+{{define "index.html"}}
+{{template "head" .}}
+
+<div class="flex justify-between items-center mb-6">
+  <h1 class="text-2xl font-bold">Projects</h1>
+  <a href="/projects/new" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">New Project</a>
+</div>
+
+{{if not .Projects}}
+<p class="text-gray-500">No projects yet. <a href="/projects/new" class="text-blue-600 underline">Create one</a>.</p>
+{{else}}
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+  {{range .Projects}}
+  <a href="/projects/{{.ID}}" class="block bg-white rounded-lg shadow p-4 hover:shadow-md transition-shadow">
+    <div class="flex justify-between items-start mb-2">
+      <h2 class="font-semibold text-lg">{{.Name}}</h2>
+      {{if eq (print .Status) "active"}}
+        <span class="text-xs px-2 py-1 rounded-full bg-green-100 text-green-700">active</span>
+      {{else if eq (print .Status) "paused"}}
+        <span class="text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-700">paused</span>
+      {{else if eq (print .Status) "completed"}}
+        <span class="text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-700">completed</span>
+      {{else}}
+        <span class="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-600">{{.Status}}</span>
+      {{end}}
+    </div>
+    {{if .Description}}<p class="text-sm text-gray-600 mb-3 line-clamp-2">{{.Description}}</p>{{end}}
+    {{if .Languages}}
+    <div class="flex flex-wrap gap-1 mb-3">
+      {{range .Languages}}
+      <span class="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">{{.}}</span>
+      {{end}}
+    </div>
+    {{end}}
+    {{if .TotalTasks}}
+    <div>
+      <div class="flex justify-between text-xs text-gray-500 mb-1">
+        <span>Tasks</span>
+        <span>{{.DoneTasks}}/{{.TotalTasks}}</span>
+      </div>
+      <div class="w-full bg-gray-200 rounded-full h-1.5">
+        <div class="bg-blue-500 h-1.5 rounded-full" style="width: {{percent .DoneTasks .TotalTasks}}%"></div>
+      </div>
+    </div>
+    {{end}}
+  </a>
+  {{end}}
+</div>
+{{end}}
+
+{{template "foot" .}}
+{{end}}

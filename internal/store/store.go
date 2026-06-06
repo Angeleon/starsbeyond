@@ -38,6 +38,20 @@ type Store interface {
 	ProgressTask(ctx context.Context, id uuid.UUID, note string) (*model.Task, error)
 	CompleteTask(ctx context.Context, id uuid.UUID, result string) (*model.Task, error)
 	FailTask(ctx context.Context, id uuid.UUID, errMsg string) (*model.Task, error)
+
+	// Context files
+	ListContextFiles(ctx context.Context, projectID *uuid.UUID) ([]model.ContextFile, error)
+	GetContextFile(ctx context.Context, id uuid.UUID) (*model.ContextFile, error)
+	CreateContextFile(ctx context.Context, p CreateContextFileParams) (*model.ContextFile, error)
+	UpdateContextFile(ctx context.Context, p UpdateContextFileParams) (*model.ContextFile, error)
+	DeleteContextFile(ctx context.Context, id uuid.UUID) error
+
+	// Skills
+	ListSkills(ctx context.Context, projectID *uuid.UUID) ([]model.Skill, error)
+	GetSkill(ctx context.Context, id uuid.UUID) (*model.Skill, error)
+	CreateSkill(ctx context.Context, p CreateSkillParams) (*model.Skill, error)
+	UpdateSkill(ctx context.Context, p UpdateSkillParams) (*model.Skill, error)
+	DeleteSkill(ctx context.Context, id uuid.UUID) error
 }
 
 // --- Param types ---
@@ -103,4 +117,28 @@ type TaskFilter struct {
 type ClaimFilter struct {
 	ProjectID *uuid.UUID
 	Language  *string
+}
+
+type CreateContextFileParams struct {
+	ProjectID *uuid.UUID
+	Name      string
+	Body      string
+}
+
+type UpdateContextFileParams struct {
+	ID   uuid.UUID
+	Name string
+	Body string
+}
+
+type CreateSkillParams struct {
+	ProjectID *uuid.UUID
+	Name      string
+	Body      string
+}
+
+type UpdateSkillParams struct {
+	ID   uuid.UUID
+	Name string
+	Body string
 }

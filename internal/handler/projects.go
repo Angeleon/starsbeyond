@@ -48,12 +48,26 @@ func (h *Handlers) ProjectDetail(w http.ResponseWriter, r *http.Request) {
 		bdTitles[bd.ID.String()] = bd.Title
 	}
 
+	contextFiles, err := h.store.ListContextFiles(r.Context(), &project.ID)
+	if err != nil {
+		http.Error(w, "failed to list context files: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	skills, err := h.store.ListSkills(r.Context(), &project.ID)
+	if err != nil {
+		http.Error(w, "failed to list skills: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	h.templates.ExecuteTemplate(w, "project.html", map[string]any{
-		"Title":            project.Name,
-		"Project":          project,
-		"Breakdowns":       breakdowns,
-		"Tasks":            tasks,
-		"BreakdownTitles":  bdTitles,
+		"Title":           project.Name,
+		"Project":         project,
+		"Breakdowns":      breakdowns,
+		"Tasks":           tasks,
+		"BreakdownTitles": bdTitles,
+		"ContextFiles":    contextFiles,
+		"Skills":          skills,
 	})
 }
 

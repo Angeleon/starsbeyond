@@ -129,5 +129,67 @@
   </div>
 </section>
 
+<!-- Project Context Files -->
+<section class="mt-10 mb-8">
+  <h2 class="text-lg font-semibold mb-3">Project Context</h2>
+  <ul id="project-context-list" class="space-y-2 mb-4">
+    {{range .ContextFiles}}
+    {{template "partials/context_file_row.html" (map "ContextFile" . "EditBase" (print "/projects/" $.Project.ID "/context"))}}
+    {{end}}
+  </ul>
+
+  <details class="bg-white rounded-lg shadow">
+    <summary class="px-4 py-3 cursor-pointer font-medium text-sm">Add Context File</summary>
+    <form hx-post="/projects/{{.Project.ID}}/context"
+          hx-target="#project-context-list"
+          hx-swap="beforeend"
+          hx-on::after-request="this.reset()"
+          class="p-4 space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Name</label>
+        <input type="text" name="name" required placeholder="e.g. architecture.md"
+          class="w-full border rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Body (markdown)</label>
+        <textarea name="body" rows="6"
+          class="w-full border rounded px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"></textarea>
+      </div>
+      <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">Add</button>
+    </form>
+  </details>
+</section>
+
+<!-- Project Skills -->
+<section class="mb-8">
+  <h2 class="text-lg font-semibold mb-3">Project Skills</h2>
+  <ul id="project-skills-list" class="space-y-2 mb-4">
+    {{range .Skills}}
+    {{template "partials/skill_row.html" (map "Skill" . "EditBase" (print "/projects/" $.Project.ID "/skills"))}}
+    {{end}}
+  </ul>
+
+  <details class="bg-white rounded-lg shadow">
+    <summary class="px-4 py-3 cursor-pointer font-medium text-sm">Add Skill</summary>
+    <form hx-post="/projects/{{.Project.ID}}/skills"
+          hx-target="#project-skills-list"
+          hx-swap="beforeend"
+          hx-on::after-request="this.reset()"
+          class="p-4 space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Name</label>
+        <input type="text" name="name" required placeholder="e.g. add-endpoint"
+          class="w-full border rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Body (markdown)</label>
+        <textarea name="body" rows="6"
+          class="w-full border rounded px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"></textarea>
+      </div>
+      <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">Add</button>
+    </form>
+  </details>
+</section>
+
 {{template "foot" .}}
 {{end}}

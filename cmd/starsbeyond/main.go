@@ -4,25 +4,28 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"html/template"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
-	"html/template"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/angeleon/starsbeyond/internal/handler"
 	"github.com/angeleon/starsbeyond/internal/migrate"
+	"github.com/angeleon/starsbeyond/internal/model"
 	"github.com/angeleon/starsbeyond/internal/store"
 )
 
 func main() {
 	migrateOnly := flag.Bool("migrate-only", false, "run migrations then exit")
+	seedContext := flag.String("seed-context", "", "project key or ID to seed context/skills from project_context/ and skills/ dirs")
 	flag.Parse()
 
 	dbURL := os.Getenv("DATABASE_URL")
@@ -57,6 +60,14 @@ func main() {
 	}
 
 	s := store.NewPostgres(pool)
+
+	if *seedContext != "" {
+		if err := seedProjectContext(ctx, s, *seedContext); err != nil {
+			log.Fatalf("seed-context: %v", err)
+		}
+		fmt.Println("seed complete")
+		return
+	}
 	tmpl := loadTemplates()
 	h := handler.New(s, tmpl)
 	r := buildRouter(h)
@@ -93,6 +104,27 @@ func buildRouter(h *handler.Handlers) chi.Router {
 	r.Post("/tasks/{id}/edit", h.TaskUpdate)
 	r.Delete("/tasks/{id}", h.TaskDelete)
 
+	// Globals
+	r.Get("/globals", h.GlobalsPage)
+	r.Post("/globals/context", h.GlobalContextFileCreate)
+	r.Get("/globals/context/{id}/edit", h.GlobalContextFileEditForm)
+	r.Post("/globals/context/{id}/edit", h.GlobalContextFileUpdate)
+	r.Delete("/globals/context/{id}", h.GlobalContextFileDelete)
+	r.Post("/globals/skills", h.GlobalSkillCreate)
+	r.Get("/globals/skills/{id}/edit", h.GlobalSkillEditForm)
+	r.Post("/globals/skills/{id}/edit", h.GlobalSkillUpdate)
+	r.Delete("/globals/skills/{id}", h.GlobalSkillDelete)
+
+	// Project context files and skills
+	r.Post("/projects/{id}/context", h.ProjectContextFileCreate)
+	r.Get("/projects/{id}/context/{cfid}/edit", h.ProjectContextFileEditForm)
+	r.Post("/projects/{id}/context/{cfid}/edit", h.ProjectContextFileUpdate)
+	r.Delete("/projects/{id}/context/{cfid}", h.ProjectContextFileDelete)
+	r.Post("/projects/{id}/skills", h.ProjectSkillCreate)
+	r.Get("/projects/{id}/skills/{sid}/edit", h.ProjectSkillEditForm)
+	r.Post("/projects/{id}/skills/{sid}/edit", h.ProjectSkillUpdate)
+	r.Delete("/projects/{id}/skills/{sid}", h.ProjectSkillDelete)
+
 	// Agent API (JSON)
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/tasks/next", h.AgentNextTask)
@@ -102,6 +134,7 @@ func buildRouter(h *handler.Handlers) chi.Router {
 		r.Post("/tasks/{id}/fail", h.AgentFailTask)
 		r.Get("/projects/{id}", h.AgentGetProject)
 		r.Post("/projects/{id}/tasks", h.AgentCreateTask)
+		r.Get("/projects/{id}/context", h.AgentGetContext)
 	})
 
 	return r
@@ -154,4 +187,65 @@ func migrationsPath() string {
 func templatesPath() string {
 	_, filename, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(filename), "..", "..", "web", "templates")
+}
+
+// seedProjectContext reads project_context/*.md and skills/*.md from the repo
+// root and inserts them as project-specific context files and skills for the
+// given project key or ID.
+func seedProjectContext(ctx context.Context, s store.Store, projectParam string) error {
+	_, srcFile, _, _ := runtime.Caller(0)
+	repoRoot := filepath.Join(filepath.Dir(srcFile), "..", "..")
+
+	// Resolve project by UUID or key
+	proj, err := func() (*model.Project, error) {
+		if id, err := uuid.Parse(projectParam); err == nil {
+			return s.GetProject(ctx, id)
+		}
+		return s.GetProjectByKey(ctx, projectParam)
+	}()
+	if err != nil {
+		return err
+	}
+	if proj == nil {
+		return fmt.Errorf("project %q not found", projectParam)
+	}
+
+	type entry struct {
+		dir  string
+		kind string
+	}
+	for _, e := range []entry{
+		{filepath.Join(repoRoot, "project_context"), "context"},
+		{filepath.Join(repoRoot, "skills"), "skill"},
+	} {
+		files, err := filepath.Glob(filepath.Join(e.dir, "*.md"))
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			body, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			name := filepath.Base(f)
+			if e.kind == "context" {
+				_, err = s.CreateContextFile(ctx, store.CreateContextFileParams{
+					ProjectID: &proj.ID,
+					Name:      name,
+					Body:      string(body),
+				})
+			} else {
+				_, err = s.CreateSkill(ctx, store.CreateSkillParams{
+					ProjectID: &proj.ID,
+					Name:      name,
+					Body:      string(body),
+				})
+			}
+			if err != nil {
+				return fmt.Errorf("insert %s %s: %w", e.kind, name, err)
+			}
+			fmt.Printf("seeded %s: %s\n", e.kind, name)
+		}
+	}
+	return nil
 }

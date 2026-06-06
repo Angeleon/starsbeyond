@@ -89,6 +89,22 @@ type Task struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
+type ContextFile struct {
+	ID        uuid.UUID  `json:"id"`
+	ProjectID *uuid.UUID `json:"project_id,omitempty"`
+	Name      string     `json:"name"`
+	Body      string     `json:"body"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+type Skill struct {
+	ID        uuid.UUID  `json:"id"`
+	ProjectID *uuid.UUID `json:"project_id,omitempty"`
+	Name      string     `json:"name"`
+	Body      string     `json:"body"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 // ProjectWithCounts is used on the dashboard.
 type ProjectWithCounts struct {
 	Project

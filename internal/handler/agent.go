@@ -2,7 +2,9 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -157,6 +159,145 @@ func (h *Handlers) AgentFailTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// AgentGetContext returns everything an agent needs to start working on a project.
+// GET /api/projects/{id}/context
+func (h *Handlers) AgentGetContext(w http.ResponseWriter, r *http.Request) {
+	project, err := resolveProject(r.Context(), h.store, chi.URLParam(r, "id"))
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if project == nil {
+		respondError(w, http.StatusNotFound, "project not found")
+		return
+	}
+
+	globalContext, err := h.store.ListContextFiles(r.Context(), nil)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	projectContext, err := h.store.ListContextFiles(r.Context(), &project.ID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	globalSkills, err := h.store.ListSkills(r.Context(), nil)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	projectSkills, err := h.store.ListSkills(r.Context(), &project.ID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	type section struct {
+		ContextFiles []model.ContextFile `json:"context_files"`
+		Skills       []model.Skill       `json:"skills"`
+	}
+	respondJSON(w, http.StatusOK, map[string]any{
+		"project": project,
+		"global": section{
+			ContextFiles: globalContext,
+			Skills:       globalSkills,
+		},
+		"project_specific": section{
+			ContextFiles: projectContext,
+			Skills:       projectSkills,
+		},
+		"agents_md": buildAgentsMD(project, globalContext, projectContext, globalSkills, projectSkills),
+	})
+}
+
+func buildAgentsMD(
+	p *model.Project,
+	globalCtx, projectCtx []model.ContextFile,
+	globalSkills, projectSkills []model.Skill,
+) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "# AGENTS.md — %s\n\n", p.Name)
+
+	// Project overview
+	b.WriteString("## Project Overview\n\n")
+	fmt.Fprintf(&b, "**Name:** %s\n", p.Name)
+	if p.Key != nil {
+		fmt.Fprintf(&b, "**Key:** %s\n", *p.Key)
+	}
+	if p.Description != "" {
+		fmt.Fprintf(&b, "**Description:** %s\n", p.Description)
+	}
+	if p.RepoPath != "" {
+		fmt.Fprintf(&b, "**Repo:** %s\n", p.RepoPath)
+	}
+	if len(p.Languages) > 0 {
+		fmt.Fprintf(&b, "**Languages:** %s\n", strings.Join(p.Languages, ", "))
+	}
+	b.WriteString("\n")
+
+	// Global context
+	if len(globalCtx) > 0 {
+		b.WriteString("## Global Context\n\n")
+		for _, cf := range globalCtx {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
+		}
+	}
+
+	// Project-specific context
+	if len(projectCtx) > 0 {
+		b.WriteString("## Project Context\n\n")
+		for _, cf := range projectCtx {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
+		}
+	}
+
+	// Global skills
+	if len(globalSkills) > 0 {
+		b.WriteString("## Global Skills\n\n")
+		for _, sk := range globalSkills {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
+		}
+	}
+
+	// Project-specific skills
+	if len(projectSkills) > 0 {
+		b.WriteString("## Project Skills\n\n")
+		for _, sk := range projectSkills {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
+		}
+	}
+
+	// Starsbeyond API reference
+	b.WriteString("## Starsbeyond Task API\n\n")
+	b.WriteString("Use these endpoints to manage your task lifecycle:\n\n")
+	b.WriteString("```\n")
+	if p.Key != nil {
+		fmt.Fprintf(&b, "# Get next available task\nGET /api/tasks/next?project=%s\n\n", *p.Key)
+	} else {
+		fmt.Fprintf(&b, "# Get next available task\nGET /api/tasks/next?project=%s\n\n", p.ID)
+	}
+	b.WriteString("# Claim a task (replace <id> and <agent-name>)\n")
+	b.WriteString("POST /api/tasks/<id>/claim\n{\"agent\": \"<agent-name>\"}\n\n")
+	b.WriteString("# Report progress\n")
+	b.WriteString("POST /api/tasks/<id>/progress\n{\"note\": \"...\"}\n\n")
+	b.WriteString("# Mark done\n")
+	b.WriteString("POST /api/tasks/<id>/done\n{\"result\": \"...\"}\n\n")
+	b.WriteString("# Mark failed\n")
+	b.WriteString("POST /api/tasks/<id>/fail\n{\"error\": \"...\"}\n\n")
+	b.WriteString("# Create a new task\n")
+	if p.Key != nil {
+		fmt.Fprintf(&b, "POST /api/projects/%s/tasks\n", *p.Key)
+	} else {
+		fmt.Fprintf(&b, "POST /api/projects/%s/tasks\n", p.ID)
+	}
+	b.WriteString("{\"title\": \"\", \"description\": \"\", \"verify\": \"\", \"acceptance\": \"\", \"priority\": \"medium\"}\n")
+	b.WriteString("```\n")
+
+	return b.String()
 }
 
 // AgentCreateTask lets the senior agent add a new task to a project.

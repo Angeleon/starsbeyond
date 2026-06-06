@@ -1,0 +1,52 @@
+{{define "skill_edit.html"}}
+{{template "head" .}}
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+<div class="mb-6">
+  <a href="{{.CancelURL}}" class="text-sm text-blue-600 hover:underline">← Back</a>
+</div>
+
+<h1 class="text-2xl font-bold mb-6">{{.Title}}</h1>
+
+<form method="POST" action="{{.FormAction}}" class="space-y-4">
+  <div>
+    <label class="block text-sm font-medium mb-1" for="name">Name</label>
+    <input type="text" id="name" name="name" required value="{{.Skill.Name}}"
+      class="w-full border rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400">
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium mb-2">Body (markdown)</label>
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <div class="text-xs text-gray-500 mb-1">Edit</div>
+        <textarea id="body-input" name="body" rows="28"
+          oninput="updatePreview()"
+          class="w-full border rounded px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none">{{.Skill.Body}}</textarea>
+      </div>
+      <div>
+        <div class="text-xs text-gray-500 mb-1">Preview</div>
+        <div id="body-preview"
+          class="w-full border rounded px-3 py-2 bg-white prose prose-sm text-sm min-h-[18rem] overflow-auto"
+          style="min-height: 18rem"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="flex gap-3 pt-2">
+    <button type="submit" class="bg-blue-600 text-white px-5 py-2 rounded hover:bg-blue-700">Save</button>
+    <a href="{{.CancelURL}}" class="px-5 py-2 rounded border hover:bg-gray-50">Cancel</a>
+  </div>
+</form>
+
+<script>
+  function updatePreview() {
+    const src = document.getElementById('body-input').value;
+    document.getElementById('body-preview').innerHTML = marked.parse(src);
+  }
+  updatePreview();
+</script>
+
+{{template "foot" .}}
+{{end}}

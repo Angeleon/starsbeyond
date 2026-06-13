@@ -1,0 +1,320 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/angeleon/starsbeyond/internal/mcp"
+	"github.com/angeleon/starsbeyond/internal/model"
+	"github.com/angeleon/starsbeyond/internal/store"
+)
+
+func main() {
+	log.SetOutput(os.Stderr)
+	log.SetFlags(0)
+
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		log.Fatal("DATABASE_URL is required")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		log.Fatalf("connect db: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatalf("ping db: %v", err)
+	}
+
+	st := store.NewPostgres(pool)
+	srv := mcp.New("starsbeyond-agent", "1.0.0")
+
+	srv.Add(&mcp.Tool{
+		Name:        "list_projects",
+		Description: "List all projects with task counts (total, done, failed, pending).",
+		InputSchema: obj(nil),
+		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
+			projects, err := st.ListProjects(ctx)
+			if err != nil {
+				return "", err
+			}
+			return toJSON(projects), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "get_project_context",
+		Description: "Get the full context for a project as AGENTS.md: overview, context files, skills, and task workflow instructions.",
+		InputSchema: obj(map[string]any{
+			"project": strProp("Project ID (UUID) or key, e.g. 'sb'"),
+		}, "project"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			proj, err := resolveProject(ctx, st, str(args, "project"))
+			if err != nil {
+				return "", err
+			}
+			if proj == nil {
+				return "project not found", nil
+			}
+			globalCtx, _ := st.ListContextFiles(ctx, nil)
+			projectCtx, _ := st.ListContextFiles(ctx, &proj.ID)
+			globalSkills, _ := st.ListSkills(ctx, nil)
+			projectSkills, _ := st.ListSkills(ctx, &proj.ID)
+			return buildAgentsMD(proj, globalCtx, projectCtx, globalSkills, projectSkills), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "list_tasks",
+		Description: "List tasks for a project ordered by priority. Optionally filter to a specific breakdown.",
+		InputSchema: obj(map[string]any{
+			"project":      strProp("Project ID (UUID) or key"),
+			"breakdown_id": strProp("Breakdown UUID to filter by (optional)"),
+		}, "project"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			proj, err := resolveProject(ctx, st, str(args, "project"))
+			if err != nil {
+				return "", err
+			}
+			if proj == nil {
+				return "project not found", nil
+			}
+			f := store.TaskFilter{ProjectID: &proj.ID}
+			if s := str(args, "breakdown_id"); s != "" {
+				if bid, err := uuid.Parse(s); err == nil {
+					f.BreakdownID = &bid
+				}
+			}
+			tasks, err := st.ListTasks(ctx, f)
+			if err != nil {
+				return "", err
+			}
+			return toJSON(tasks), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "next_task",
+		Description: "Return the highest-priority unclaimed task (status=todo). Call this to find your next assignment. Optionally filter by project or language.",
+		InputSchema: obj(map[string]any{
+			"project":  strProp("Project ID (UUID) or key (optional)"),
+			"language": strProp("Programming language filter, e.g. 'go' (optional)"),
+		}),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			f := store.ClaimFilter{}
+			if s := str(args, "project"); s != "" {
+				proj, err := resolveProject(ctx, st, s)
+				if err != nil {
+					return "", err
+				}
+				if proj != nil {
+					f.ProjectID = &proj.ID
+				}
+			}
+			if lang := str(args, "language"); lang != "" {
+				f.Language = &lang
+			}
+			task, err := st.NextClaimableTask(ctx, f)
+			if err != nil {
+				return "", err
+			}
+			if task == nil {
+				return "no tasks available", nil
+			}
+			return toJSON(task), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "claim_task",
+		Description: "Atomically claim a task for this agent. Returns an error if another agent already claimed it. Always call this before starting work on a task.",
+		InputSchema: obj(map[string]any{
+			"task_id": strProp("Task UUID to claim"),
+			"agent":   strProp("Agent identifier, e.g. 'claude-sonnet-4-6' or a custom name"),
+		}, "task_id", "agent"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			id, err := uuid.Parse(str(args, "task_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid task_id: %w", err)
+			}
+			task, err := st.ClaimTask(ctx, id, str(args, "agent"))
+			if err != nil {
+				return "", err
+			}
+			if task == nil {
+				return "", fmt.Errorf("task already claimed or not found")
+			}
+			return toJSON(task), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "progress_task",
+		Description: "Append a progress note to the task's result log. Use this to record findings or intermediate steps while working.",
+		InputSchema: obj(map[string]any{
+			"task_id": strProp("Task UUID"),
+			"note":    strProp("Progress note to append"),
+		}, "task_id", "note"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			id, err := uuid.Parse(str(args, "task_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid task_id: %w", err)
+			}
+			task, err := st.ProgressTask(ctx, id, str(args, "note"))
+			if err != nil {
+				return "", err
+			}
+			if task == nil {
+				return "task not found", nil
+			}
+			return toJSON(task), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "complete_task",
+		Description: "Mark a task as done. Provide a clear summary of what was accomplished and how acceptance criteria were met.",
+		InputSchema: obj(map[string]any{
+			"task_id": strProp("Task UUID"),
+			"result":  strProp("Summary of what was accomplished"),
+		}, "task_id", "result"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			id, err := uuid.Parse(str(args, "task_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid task_id: %w", err)
+			}
+			if _, err := st.CompleteTask(ctx, id, str(args, "result")); err != nil {
+				return "", err
+			}
+			return "task marked as done", nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "fail_task",
+		Description: "Mark a task as failed. Explain what went wrong and what was tried so a planner can reassign or adjust the task.",
+		InputSchema: obj(map[string]any{
+			"task_id": strProp("Task UUID"),
+			"error":   strProp("What went wrong and what was tried"),
+		}, "task_id", "error"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			id, err := uuid.Parse(str(args, "task_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid task_id: %w", err)
+			}
+			if _, err := st.FailTask(ctx, id, str(args, "error")); err != nil {
+				return "", err
+			}
+			return "task marked as failed", nil
+		},
+	})
+
+	if err := srv.Run(ctx); err != nil {
+		log.Fatalf("mcp server: %v", err)
+	}
+}
+
+func resolveProject(ctx context.Context, st store.Store, param string) (*model.Project, error) {
+	if id, err := uuid.Parse(param); err == nil {
+		return st.GetProject(ctx, id)
+	}
+	return st.GetProjectByKey(ctx, param)
+}
+
+func str(args map[string]any, key string) string {
+	if v, ok := args[key]; ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+func toJSON(v any) string {
+	data, _ := json.MarshalIndent(v, "", "  ")
+	return string(data)
+}
+
+func obj(properties map[string]any, required ...string) map[string]any {
+	if properties == nil {
+		properties = map[string]any{}
+	}
+	schema := map[string]any{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
+func strProp(description string) map[string]any {
+	return map[string]any{"type": "string", "description": description}
+}
+
+func buildAgentsMD(
+	p *model.Project,
+	globalCtx, projectCtx []model.ContextFile,
+	globalSkills, projectSkills []model.Skill,
+) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "# AGENTS.md — %s\n\n", p.Name)
+	b.WriteString("## Project Overview\n\n")
+	fmt.Fprintf(&b, "**Name:** %s\n", p.Name)
+	if p.Key != nil {
+		fmt.Fprintf(&b, "**Key:** %s\n", *p.Key)
+	}
+	if p.Description != "" {
+		fmt.Fprintf(&b, "**Description:** %s\n", p.Description)
+	}
+	if p.RepoPath != "" {
+		fmt.Fprintf(&b, "**Repo:** %s\n", p.RepoPath)
+	}
+	if len(p.Languages) > 0 {
+		fmt.Fprintf(&b, "**Languages:** %s\n", strings.Join(p.Languages, ", "))
+	}
+	b.WriteString("\n")
+
+	if len(globalCtx) > 0 {
+		b.WriteString("## Global Context\n\n")
+		for _, cf := range globalCtx {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
+		}
+	}
+	if len(projectCtx) > 0 {
+		b.WriteString("## Project Context\n\n")
+		for _, cf := range projectCtx {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
+		}
+	}
+	if len(globalSkills) > 0 {
+		b.WriteString("## Global Skills\n\n")
+		for _, sk := range globalSkills {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
+		}
+	}
+	if len(projectSkills) > 0 {
+		b.WriteString("## Project Skills\n\n")
+		for _, sk := range projectSkills {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
+		}
+	}
+
+	b.WriteString("## Task Workflow (MCP Tools)\n\n")
+	b.WriteString("Use these MCP tools (starsbeyond-agent server) to manage your task lifecycle:\n\n")
+	b.WriteString("1. `next_task` — get the highest-priority unclaimed task\n")
+	b.WriteString("2. `claim_task` — atomically claim it before starting work\n")
+	b.WriteString("3. `progress_task` — append notes as you discover things\n")
+	b.WriteString("4. `complete_task` — mark done with a result summary\n")
+	b.WriteString("5. `fail_task` — mark failed with an explanation\n")
+
+	return b.String()
+}

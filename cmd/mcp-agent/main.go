@@ -9,7 +9,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/angeleon/starsbeyond/internal/mcp"
 	"github.com/angeleon/starsbeyond/internal/model"
@@ -20,22 +21,29 @@ func main() {
 	log.SetOutput(os.Stderr)
 	log.SetFlags(0)
 
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		log.Fatal("DATABASE_URL is required")
+	mongoURI := os.Getenv("MONGODB_URI")
+	if mongoURI == "" {
+		log.Fatal("MONGODB_URI is required")
+	}
+	mongoDB := os.Getenv("MONGODB_DATABASE")
+	if mongoDB == "" {
+		log.Fatal("MONGODB_DATABASE is required")
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dbURL)
+	client, err := mongo.Connect(options.Client().ApplyURI(mongoURI))
 	if err != nil {
 		log.Fatalf("connect db: %v", err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
+	defer client.Disconnect(ctx)
+	if err := client.Ping(ctx, nil); err != nil {
 		log.Fatalf("ping db: %v", err)
 	}
 
-	st := store.NewPostgres(pool)
+	st, err := store.NewMongo(client, mongoDB)
+	if err != nil {
+		log.Fatalf("init store: %v", err)
+	}
 	srv := mcp.New("starsbeyond-agent", "1.0.0")
 
 	srv.Add(&mcp.Tool{

@@ -63,23 +63,25 @@ http.Redirect(w, r, "/somewhere", http.StatusSeeOther)
 
 ## Store conventions
 
-Every store method is on `*Postgres` and takes `context.Context` as first arg:
+Every store method is on `*Mongo` and takes `context.Context` as first arg.
+
+Not-found is returned as `nil, nil` (not an error):
 
 ```go
-func (p *Postgres) GetSomething(ctx context.Context, id uuid.UUID) (*model.Something, error) {
-    var s model.Something
-    err := p.pool.QueryRow(ctx, `SELECT ... FROM ... WHERE id = $1`, id).Scan(&s.ID, ...)
-    if errors.Is(err, pgx.ErrNoRows) {
-        return nil, nil   // not found → return nil, nil (not an error)
+func (m *Mongo) GetSomething(ctx context.Context, id uuid.UUID) (*model.Something, error) {
+    var doc somethingDoc
+    err := m.col("somethings").FindOne(ctx, bson.D{{Key: "_id", Value: id.String()}}).Decode(&doc)
+    if errors.Is(err, mongo.ErrNoDocuments) {
+        return nil, nil
     }
     if err != nil {
         return nil, fmt.Errorf("store.GetSomething: %w", err)
     }
-    return &s, nil
+    return doc.toModel(), nil
 }
 ```
 
-Use `$1`, `$2`, ... for parameters. Never interpolate values into SQL strings.
+All IDs are stored as UUID strings in the `_id` field. Use `bson.D` for filters (not `bson.M`) for consistent field ordering.
 
 ## Imports needed for handlers
 
@@ -106,10 +108,6 @@ r.Post("/things/{id}/edit", h.ThingUpdate)
 r.Delete("/things/{id}", h.ThingDelete)
 ```
 
-## Adding a migration
+## Schema changes
 
-Create `migrations/003_description.sql`. The migrate package applies it automatically on next startup. Use `IF NOT EXISTS` / `IF EXISTS` for safety:
-
-```sql
-ALTER TABLE projects ADD COLUMN IF NOT EXISTS new_field TEXT;
-```
+There are no SQL migrations. The MongoDB store creates indexes on startup via `NewMongo()`. To add a new index, add it to `ensureIndexes()` in `internal/store/mongodb.go`.

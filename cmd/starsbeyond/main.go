@@ -15,22 +15,25 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/angeleon/starsbeyond/internal/handler"
-	"github.com/angeleon/starsbeyond/internal/migrate"
 	"github.com/angeleon/starsbeyond/internal/model"
 	"github.com/angeleon/starsbeyond/internal/store"
 )
 
 func main() {
-	migrateOnly := flag.Bool("migrate-only", false, "run migrations then exit")
 	seedContext := flag.String("seed-context", "", "project key or ID to seed context/skills from project_context/ and skills/ dirs")
 	flag.Parse()
 
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		log.Fatal("DATABASE_URL is required")
+	mongoURI := os.Getenv("MONGODB_URI")
+	if mongoURI == "" {
+		log.Fatal("MONGODB_URI is required")
+	}
+	mongoDB := os.Getenv("MONGODB_DATABASE")
+	if mongoDB == "" {
+		log.Fatal("MONGODB_DATABASE is required")
 	}
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -39,27 +42,20 @@ func main() {
 
 	ctx := context.Background()
 
-	pool, err := pgxpool.New(ctx, dbURL)
+	client, err := mongo.Connect(options.Client().ApplyURI(mongoURI))
 	if err != nil {
 		log.Fatalf("connect db: %v", err)
 	}
-	defer pool.Close()
+	defer client.Disconnect(ctx)
 
-	if err := pool.Ping(ctx); err != nil {
+	if err := client.Ping(ctx, nil); err != nil {
 		log.Fatalf("ping db: %v", err)
 	}
 
-	migrationsDir := migrationsPath()
-	if err := migrate.Run(ctx, pool, migrationsDir); err != nil {
-		log.Fatalf("migrations: %v", err)
+	s, err := store.NewMongo(client, mongoDB)
+	if err != nil {
+		log.Fatalf("init store: %v", err)
 	}
-
-	if *migrateOnly {
-		fmt.Println("migrations complete")
-		return
-	}
-
-	s := store.NewPostgres(pool)
 
 	if *seedContext != "" {
 		if err := seedProjectContext(ctx, s, *seedContext); err != nil {
@@ -175,13 +171,6 @@ func loadTemplates() *template.Template {
 		}
 	}
 	return tmpl
-}
-
-// migrationsPath returns an absolute path to the migrations directory,
-// resolved relative to the source file location so it works from any cwd.
-func migrationsPath() string {
-	_, filename, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(filename), "..", "..", "migrations")
 }
 
 func templatesPath() string {

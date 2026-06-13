@@ -9,7 +9,10 @@
 ## Directory layout
 
 ```
-cmd/starsbeyond/main.go          Entry point: connects DB, loads templates, starts HTTP server
+cmd/starsbeyond/main.go          Entry point: connects MongoDB, loads templates, starts HTTP server
+cmd/mcp-agent/main.go            MCP stdio server for agents (claim/progress/complete tasks)
+cmd/mcp-planner/main.go          MCP stdio server for planners (create projects/breakdowns/tasks)
+cmd/migrate-pg-to-mongo/main.go  One-time migration script: PostgreSQL → MongoDB
 internal/
   handler/
     handler.go                   Handlers struct, New(), respondJSON(), respondError(), isHTMX(), resolveProject()
@@ -19,17 +22,11 @@ internal/
     agent.go                     JSON API handlers for the agent (AgentNextTask, AgentClaimTask, etc.)
   store/
     store.go                     Store interface + all param/filter types
-    postgres.go                  `type Postgres struct { pool *pgxpool.Pool }` — implements Store
-    project.go                   PostgreSQL implementation of project methods
-    breakdown.go                 PostgreSQL implementation of breakdown methods
-    task.go                      PostgreSQL implementation of task methods
+    mongodb.go                   MongoDB implementation of Store (Mongo struct, all 25 methods)
   model/
     model.go                     Plain Go structs: Project, Breakdown, Task, ProjectWithCounts + enums
-  migrate/
-    migrate.go                   Runs *.sql files in migrations/ that haven't been applied yet
-migrations/
-  001_initial.sql                Creates tables: projects, breakdowns, tasks + ENUMs
-  002_project_key.sql            Adds key TEXT UNIQUE to projects
+  mcp/
+    server.go                    Newline-delimited JSON-RPC 2.0 MCP stdio server
 web/templates/
   base.html                      Defines {{define "head"}} and {{define "foot"}} — include in every page
   index.html                     Project dashboard ({{define "index.html"}})
@@ -68,6 +65,7 @@ POST /api/tasks/{id}/progress    AgentProgressTask
 POST /api/tasks/{id}/done        AgentDoneTask
 POST /api/tasks/{id}/fail        AgentFailTask
 POST /api/projects/{id}/tasks    AgentCreateTask
+GET  /api/projects/{id}/context  AgentGetContext
 ```
 
 ## Key types
@@ -125,9 +123,39 @@ type Store interface {
 ## Dependencies
 
 ```
-github.com/go-chi/chi/v5        HTTP router — chi.URLParam(r, "id") for URL params
-github.com/google/uuid          UUID type — uuid.Parse(str), uuid.UUID
-github.com/jackc/pgx/v5         PostgreSQL driver — pgx.ErrNoRows for not-found
+github.com/go-chi/chi/v5              HTTP router
+github.com/google/uuid                UUID type
+go.mongodb.org/mongo-driver/v2        MongoDB driver (primary store)
+github.com/jackc/pgx/v5              PostgreSQL driver (migration script only)
+```
+
+## MongoDB collections
+
+| Collection     | Key fields                                  |
+|----------------|---------------------------------------------|
+| projects       | _id (UUID string), key (unique sparse index) |
+| breakdowns     | _id, project_id, position                   |
+| tasks          | _id, project_id, breakdown_id, status, priority |
+| context_files  | _id, project_id (absent = global)           |
+| skills         | _id, project_id (absent = global)           |
+
+Priority sort uses an aggregation `$addFields` stage that maps critical→4, high→3, medium→2, low→1 for ordering.
+
+## Required env vars
+
+```
+MONGODB_URI       MongoDB connection string, e.g. mongodb://localhost:27017
+MONGODB_DATABASE  Database name, e.g. starsbeyond
+PORT              HTTP port (default: 8080)
+```
+
+## Build targets
+
+```bash
+make run          # Start HTTP server
+make build        # Build bin/starsbeyond
+make build-mcp    # Build bin/mcp-agent and bin/mcp-planner
+make build-all    # Build everything
 ```
 
 ## Templates

@@ -13,14 +13,16 @@ Two MCP servers are provided. Add them to your `opencode.json`:
     "starsbeyond-agent": {
       "command": "/var/home/angeleon/repo/starsbeyond/bin/mcp-agent",
       "env": {
-        "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/starsbeyond?sslmode=disable"
+        "MONGODB_URI": "mongodb://localhost:27017",
+        "MONGODB_DATABASE": "starsbeyond"
       },
       "enabled": true
     },
     "starsbeyond-planner": {
       "command": "/var/home/angeleon/repo/starsbeyond/bin/mcp-planner",
       "env": {
-        "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/starsbeyond?sslmode=disable"
+        "MONGODB_URI": "mongodb://localhost:27017",
+        "MONGODB_DATABASE": "starsbeyond"
       },
       "enabled": true
     }
@@ -81,6 +83,6 @@ Never start work on a task without claiming it first.
 ## Project Reference
 
 - **Module:** `github.com/angeleon/starsbeyond`
-- **DB:** PostgreSQL (configure `DATABASE_URL`)
+- **DB:** MongoDB (configure `MONGODB_URI` + `MONGODB_DATABASE`)
 - **Browser UI:** `make run` → http://localhost:8080
 - **Build MCPs:** `make build-mcp`

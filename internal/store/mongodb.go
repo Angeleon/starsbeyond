@@ -260,12 +260,16 @@ func (m *Mongo) ListProjects(ctx context.Context) ([]model.ProjectWithCounts, er
 	}
 	defer cursor.Close(ctx)
 
+	// Project must be a named, exported field: the bson decoder skips the
+	// promoted fields of an unexported embedded struct type, which would leave
+	// every project field zero-valued. Using ",inline" on a named field still
+	// flattens it into the parent document.
 	type withCountsDoc struct {
-		projectDoc   `bson:",inline"`
-		TotalTasks   int `bson:"total_tasks"`
-		DoneTasks    int `bson:"done_tasks"`
-		FailedTasks  int `bson:"failed_tasks"`
-		PendingTasks int `bson:"pending_tasks"`
+		Project      projectDoc `bson:",inline"`
+		TotalTasks   int        `bson:"total_tasks"`
+		DoneTasks    int        `bson:"done_tasks"`
+		FailedTasks  int        `bson:"failed_tasks"`
+		PendingTasks int        `bson:"pending_tasks"`
 	}
 	var docs []withCountsDoc
 	if err := cursor.All(ctx, &docs); err != nil {
@@ -274,7 +278,7 @@ func (m *Mongo) ListProjects(ctx context.Context) ([]model.ProjectWithCounts, er
 	result := make([]model.ProjectWithCounts, len(docs))
 	for i, d := range docs {
 		result[i] = model.ProjectWithCounts{
-			Project:      *d.projectDoc.toModel(),
+			Project:      *d.Project.toModel(),
 			TotalTasks:   d.TotalTasks,
 			DoneTasks:    d.DoneTasks,
 			FailedTasks:  d.FailedTasks,

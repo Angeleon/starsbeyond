@@ -1,0 +1,4 @@
+# Build artifacts
+/bin/
+/starsbeyond
+/migrate-pg-to-mongo

@@ -34,20 +34,20 @@
   </div>
 </div>
 
-<!-- Breakdowns -->
+<!-- Features -->
 <section class="mb-8">
-  <h2 class="text-lg font-semibold mb-3">Breakdowns</h2>
-  <ul id="breakdown-list" class="space-y-2 mb-4">
-    {{range .Breakdowns}}
-    {{template "partials/breakdown_row.html" .}}
+  <h2 class="text-lg font-semibold mb-3">Features</h2>
+  <ul id="feature-list" class="space-y-2 mb-4">
+    {{range .Features}}
+    {{template "partials/feature_row.html" .}}
     {{end}}
   </ul>
-  <form hx-post="/projects/{{.Project.ID}}/breakdowns"
-        hx-target="#breakdown-list"
+  <form hx-post="/projects/{{.Project.ID}}/features"
+        hx-target="#feature-list"
         hx-swap="beforeend"
         hx-on::after-request="this.reset()"
         class="flex gap-2">
-    <input type="text" name="title" placeholder="New breakdown title" required
+    <input type="text" name="title" placeholder="New feature title" required
       class="flex-1 border rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
     <input type="text" name="description" placeholder="Description (optional)"
       class="flex-1 border rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -55,15 +55,15 @@
   </form>
 </section>
 
-<!-- Tasks -->
+<!-- Stories -->
 <section>
-  <h2 class="text-lg font-semibold mb-3">Tasks</h2>
+  <h2 class="text-lg font-semibold mb-3">Stories</h2>
 
-  <!-- Add task form -->
+  <!-- Add story form -->
   <details class="mb-4 bg-white rounded-lg shadow">
-    <summary class="px-4 py-3 cursor-pointer font-medium text-sm">Add Task</summary>
-    <form hx-post="/projects/{{.Project.ID}}/tasks"
-          hx-target="#task-tbody"
+    <summary class="px-4 py-3 cursor-pointer font-medium text-sm">Add Story</summary>
+    <form hx-post="/projects/{{.Project.ID}}/stories"
+          hx-target="#story-tbody"
           hx-swap="beforeend"
           hx-on::after-request="this.reset()"
           class="p-4 grid grid-cols-2 gap-3 text-sm">
@@ -93,16 +93,16 @@
         <input type="text" name="acceptance" class="w-full border rounded px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400">
       </div>
       <div>
-        <label class="block font-medium mb-1">Breakdown (optional)</label>
-        <select name="breakdown_id" class="w-full border rounded px-2 py-1.5">
+        <label class="block font-medium mb-1">Feature (optional)</label>
+        <select name="feature_id" class="w-full border rounded px-2 py-1.5">
           <option value="">— none —</option>
-          {{range .Breakdowns}}
+          {{range .Features}}
           <option value="{{.ID}}">{{.Title}}</option>
           {{end}}
         </select>
       </div>
       <div class="col-span-2 flex justify-end">
-        <button type="submit" class="bg-blue-600 text-white px-5 py-2 rounded hover:bg-blue-700">Add Task</button>
+        <button type="submit" class="bg-blue-600 text-white px-5 py-2 rounded hover:bg-blue-700">Add Story</button>
       </div>
     </form>
   </details>
@@ -112,17 +112,17 @@
       <thead class="bg-gray-50 border-b">
         <tr>
           <th class="text-left px-4 py-2">Title</th>
-          <th class="text-left px-4 py-2">Breakdown</th>
+          <th class="text-left px-4 py-2">Feature</th>
           <th class="text-left px-4 py-2">Priority</th>
           <th class="text-left px-4 py-2">Status</th>
           <th class="text-left px-4 py-2">Claimed by</th>
           <th class="px-4 py-2"></th>
         </tr>
       </thead>
-      <tbody id="task-tbody">
-        {{$bdTitles := .BreakdownTitles}}
-        {{range .Tasks}}
-        {{template "partials/task_row.html" (map "Task" . "BreakdownTitles" $bdTitles)}}
+      <tbody id="story-tbody">
+        {{$featureTitles := .FeatureTitles}}
+        {{range .Stories}}
+        {{template "partials/story_row.html" (map "Story" . "FeatureTitles" $featureTitles)}}
         {{end}}
       </tbody>
     </table>

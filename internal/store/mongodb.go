@@ -44,15 +44,33 @@ func (m *Mongo) ensureIndexes(ctx context.Context) error {
 			},
 		},
 		{
+			col: "stories",
+			model: mongo.IndexModel{
+				Keys: bson.D{{Key: "status", Value: 1}, {Key: "project_id", Value: 1}},
+			},
+		},
+		{
+			col: "stories",
+			model: mongo.IndexModel{
+				Keys: bson.D{{Key: "feature_id", Value: 1}},
+			},
+		},
+		{
+			col: "features",
+			model: mongo.IndexModel{
+				Keys: bson.D{{Key: "project_id", Value: 1}, {Key: "position", Value: 1}},
+			},
+		},
+		{
 			col: "tasks",
 			model: mongo.IndexModel{
 				Keys: bson.D{{Key: "status", Value: 1}, {Key: "project_id", Value: 1}},
 			},
 		},
 		{
-			col: "breakdowns",
+			col: "tasks",
 			model: mongo.IndexModel{
-				Keys: bson.D{{Key: "project_id", Value: 1}, {Key: "position", Value: 1}},
+				Keys: bson.D{{Key: "story_id", Value: 1}, {Key: "position", Value: 1}},
 			},
 		},
 	}
@@ -102,7 +120,7 @@ func (d *projectDoc) toModel() *model.Project {
 	}
 }
 
-type breakdownDoc struct {
+type featureDoc struct {
 	ID          string    `bson:"_id"`
 	ProjectID   string    `bson:"project_id"`
 	Title       string    `bson:"title"`
@@ -113,25 +131,25 @@ type breakdownDoc struct {
 	UpdatedAt   time.Time `bson:"updated_at"`
 }
 
-func (d *breakdownDoc) toModel() *model.Breakdown {
+func (d *featureDoc) toModel() *model.Feature {
 	id, _ := uuid.Parse(d.ID)
 	pid, _ := uuid.Parse(d.ProjectID)
-	return &model.Breakdown{
+	return &model.Feature{
 		ID:          id,
 		ProjectID:   pid,
 		Title:       d.Title,
 		Description: d.Description,
 		Position:    d.Position,
-		Status:      model.BreakdownStatus(d.Status),
+		Status:      model.FeatureStatus(d.Status),
 		CreatedAt:   d.CreatedAt,
 		UpdatedAt:   d.UpdatedAt,
 	}
 }
 
-type taskDoc struct {
+type storyDoc struct {
 	ID          string     `bson:"_id"`
 	ProjectID   string     `bson:"project_id"`
-	BreakdownID *string    `bson:"breakdown_id,omitempty"`
+	FeatureID *string    `bson:"feature_id,omitempty"`
 	Title       string     `bson:"title"`
 	Description string     `bson:"description"`
 	Verify      string     `bson:"verify"`
@@ -145,17 +163,17 @@ type taskDoc struct {
 	UpdatedAt   time.Time  `bson:"updated_at"`
 }
 
-func (d *taskDoc) toModel() *model.Task {
+func (d *storyDoc) toModel() *model.Story {
 	id, _ := uuid.Parse(d.ID)
 	pid, _ := uuid.Parse(d.ProjectID)
-	t := &model.Task{
+	t := &model.Story{
 		ID:          id,
 		ProjectID:   pid,
 		Title:       d.Title,
 		Description: d.Description,
 		Verify:      d.Verify,
 		Acceptance:  d.Acceptance,
-		Status:      model.TaskStatus(d.Status),
+		Status:      model.StoryStatus(d.Status),
 		Priority:    model.Priority(d.Priority),
 		ClaimedBy:   d.ClaimedBy,
 		ClaimedAt:   d.ClaimedAt,
@@ -163,11 +181,52 @@ func (d *taskDoc) toModel() *model.Task {
 		CreatedAt:   d.CreatedAt,
 		UpdatedAt:   d.UpdatedAt,
 	}
-	if d.BreakdownID != nil {
-		bid, _ := uuid.Parse(*d.BreakdownID)
-		t.BreakdownID = &bid
+	if d.FeatureID != nil {
+		bid, _ := uuid.Parse(*d.FeatureID)
+		t.FeatureID = &bid
 	}
 	return t
+}
+
+type taskDoc struct {
+	ID          string     `bson:"_id"`
+	ProjectID   string     `bson:"project_id"`
+	StoryID     string     `bson:"story_id"`
+	Title       string     `bson:"title"`
+	Description string     `bson:"description"`
+	Verify      string     `bson:"verify"`
+	Acceptance  string     `bson:"acceptance"`
+	Status      string     `bson:"status"`
+	Priority    string     `bson:"priority"`
+	Position    int        `bson:"position"`
+	ClaimedBy   *string    `bson:"claimed_by,omitempty"`
+	ClaimedAt   *time.Time `bson:"claimed_at,omitempty"`
+	Result      *string    `bson:"result,omitempty"`
+	CreatedAt   time.Time  `bson:"created_at"`
+	UpdatedAt   time.Time  `bson:"updated_at"`
+}
+
+func (d *taskDoc) toModel() *model.Task {
+	id, _ := uuid.Parse(d.ID)
+	pid, _ := uuid.Parse(d.ProjectID)
+	sid, _ := uuid.Parse(d.StoryID)
+	return &model.Task{
+		ID:          id,
+		ProjectID:   pid,
+		StoryID:     sid,
+		Title:       d.Title,
+		Description: d.Description,
+		Verify:      d.Verify,
+		Acceptance:  d.Acceptance,
+		Status:      model.TaskStatus(d.Status),
+		Priority:    model.Priority(d.Priority),
+		Position:    d.Position,
+		ClaimedBy:   d.ClaimedBy,
+		ClaimedAt:   d.ClaimedAt,
+		Result:      d.Result,
+		CreatedAt:   d.CreatedAt,
+		UpdatedAt:   d.UpdatedAt,
+	}
 }
 
 type contextFileDoc struct {
@@ -230,27 +289,27 @@ var sortByPriority = bson.D{{Key: "$sort", Value: bson.D{
 func (m *Mongo) ListProjects(ctx context.Context) ([]model.ProjectWithCounts, error) {
 	pipeline := bson.A{
 		bson.D{{Key: "$lookup", Value: bson.D{
-			{Key: "from", Value: "tasks"},
+			{Key: "from", Value: "stories"},
 			{Key: "localField", Value: "_id"},
 			{Key: "foreignField", Value: "project_id"},
-			{Key: "as", Value: "_tasks"},
+			{Key: "as", Value: "_stories"},
 		}}},
 		bson.D{{Key: "$addFields", Value: bson.D{
-			{Key: "total_tasks", Value: bson.D{{Key: "$size", Value: "$_tasks"}}},
-			{Key: "done_tasks", Value: bson.D{{Key: "$size", Value: bson.D{{Key: "$filter", Value: bson.D{
-				{Key: "input", Value: "$_tasks"}, {Key: "as", Value: "t"},
+			{Key: "total_stories", Value: bson.D{{Key: "$size", Value: "$_stories"}}},
+			{Key: "done_stories", Value: bson.D{{Key: "$size", Value: bson.D{{Key: "$filter", Value: bson.D{
+				{Key: "input", Value: "$_stories"}, {Key: "as", Value: "t"},
 				{Key: "cond", Value: bson.D{{Key: "$eq", Value: bson.A{"$$t.status", "done"}}}},
 			}}}}}},
-			{Key: "failed_tasks", Value: bson.D{{Key: "$size", Value: bson.D{{Key: "$filter", Value: bson.D{
-				{Key: "input", Value: "$_tasks"}, {Key: "as", Value: "t"},
+			{Key: "failed_stories", Value: bson.D{{Key: "$size", Value: bson.D{{Key: "$filter", Value: bson.D{
+				{Key: "input", Value: "$_stories"}, {Key: "as", Value: "t"},
 				{Key: "cond", Value: bson.D{{Key: "$eq", Value: bson.A{"$$t.status", "failed"}}}},
 			}}}}}},
-			{Key: "pending_tasks", Value: bson.D{{Key: "$size", Value: bson.D{{Key: "$filter", Value: bson.D{
-				{Key: "input", Value: "$_tasks"}, {Key: "as", Value: "t"},
+			{Key: "pending_stories", Value: bson.D{{Key: "$size", Value: bson.D{{Key: "$filter", Value: bson.D{
+				{Key: "input", Value: "$_stories"}, {Key: "as", Value: "t"},
 				{Key: "cond", Value: bson.D{{Key: "$in", Value: bson.A{"$$t.status", bson.A{"todo", "claimed", "in_progress"}}}}},
 			}}}}}},
 		}}},
-		bson.D{{Key: "$project", Value: bson.D{{Key: "_tasks", Value: 0}}}},
+		bson.D{{Key: "$project", Value: bson.D{{Key: "_stories", Value: 0}}}},
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}}}},
 	}
 
@@ -266,10 +325,10 @@ func (m *Mongo) ListProjects(ctx context.Context) ([]model.ProjectWithCounts, er
 	// flattens it into the parent document.
 	type withCountsDoc struct {
 		Project      projectDoc `bson:",inline"`
-		TotalTasks   int        `bson:"total_tasks"`
-		DoneTasks    int        `bson:"done_tasks"`
-		FailedTasks  int        `bson:"failed_tasks"`
-		PendingTasks int        `bson:"pending_tasks"`
+		TotalStories   int        `bson:"total_stories"`
+		DoneStories    int        `bson:"done_stories"`
+		FailedStories  int        `bson:"failed_stories"`
+		PendingStories int        `bson:"pending_stories"`
 	}
 	var docs []withCountsDoc
 	if err := cursor.All(ctx, &docs); err != nil {
@@ -279,10 +338,10 @@ func (m *Mongo) ListProjects(ctx context.Context) ([]model.ProjectWithCounts, er
 	for i, d := range docs {
 		result[i] = model.ProjectWithCounts{
 			Project:      *d.Project.toModel(),
-			TotalTasks:   d.TotalTasks,
-			DoneTasks:    d.DoneTasks,
-			FailedTasks:  d.FailedTasks,
-			PendingTasks: d.PendingTasks,
+			TotalStories:   d.TotalStories,
+			DoneStories:    d.DoneStories,
+			FailedStories:  d.FailedStories,
+			PendingStories: d.PendingStories,
 		}
 	}
 	return result, nil
@@ -376,66 +435,66 @@ func (m *Mongo) DeleteProject(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// --- Breakdowns ----------------------------------------------------------------
+// --- Features ----------------------------------------------------------------
 
-func (m *Mongo) ListBreakdowns(ctx context.Context, projectID uuid.UUID) ([]model.Breakdown, error) {
-	cursor, err := m.col("breakdowns").Find(ctx,
+func (m *Mongo) ListFeatures(ctx context.Context, projectID uuid.UUID) ([]model.Feature, error) {
+	cursor, err := m.col("features").Find(ctx,
 		bson.D{{Key: "project_id", Value: projectID.String()}},
 		options.Find().SetSort(bson.D{{Key: "position", Value: 1}}),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("store.ListBreakdowns: %w", err)
+		return nil, fmt.Errorf("store.ListFeatures: %w", err)
 	}
 	defer cursor.Close(ctx)
-	var docs []breakdownDoc
+	var docs []featureDoc
 	if err := cursor.All(ctx, &docs); err != nil {
-		return nil, fmt.Errorf("store.ListBreakdowns decode: %w", err)
+		return nil, fmt.Errorf("store.ListFeatures decode: %w", err)
 	}
-	result := make([]model.Breakdown, len(docs))
+	result := make([]model.Feature, len(docs))
 	for i, d := range docs {
 		result[i] = *d.toModel()
 	}
 	return result, nil
 }
 
-func (m *Mongo) GetBreakdown(ctx context.Context, id uuid.UUID) (*model.Breakdown, error) {
-	var doc breakdownDoc
-	err := m.col("breakdowns").FindOne(ctx, bson.D{{Key: "_id", Value: id.String()}}).Decode(&doc)
+func (m *Mongo) GetFeature(ctx context.Context, id uuid.UUID) (*model.Feature, error) {
+	var doc featureDoc
+	err := m.col("features").FindOne(ctx, bson.D{{Key: "_id", Value: id.String()}}).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store.GetBreakdown: %w", err)
+		return nil, fmt.Errorf("store.GetFeature: %w", err)
 	}
 	return doc.toModel(), nil
 }
 
-func (m *Mongo) CreateBreakdown(ctx context.Context, p CreateBreakdownParams) (*model.Breakdown, error) {
-	n, err := m.col("breakdowns").CountDocuments(ctx,
+func (m *Mongo) CreateFeature(ctx context.Context, p CreateFeatureParams) (*model.Feature, error) {
+	n, err := m.col("features").CountDocuments(ctx,
 		bson.D{{Key: "project_id", Value: p.ProjectID.String()}})
 	if err != nil {
-		return nil, fmt.Errorf("store.CreateBreakdown count: %w", err)
+		return nil, fmt.Errorf("store.CreateFeature count: %w", err)
 	}
 	now := time.Now()
-	doc := &breakdownDoc{
+	doc := &featureDoc{
 		ID:          uuid.New().String(),
 		ProjectID:   p.ProjectID.String(),
 		Title:       p.Title,
 		Description: p.Description,
 		Position:    int(n),
-		Status:      string(model.BreakdownPending),
+		Status:      string(model.FeaturePending),
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	if _, err := m.col("breakdowns").InsertOne(ctx, doc); err != nil {
-		return nil, fmt.Errorf("store.CreateBreakdown: %w", err)
+	if _, err := m.col("features").InsertOne(ctx, doc); err != nil {
+		return nil, fmt.Errorf("store.CreateFeature: %w", err)
 	}
 	return doc.toModel(), nil
 }
 
-func (m *Mongo) UpdateBreakdown(ctx context.Context, p UpdateBreakdownParams) (*model.Breakdown, error) {
-	var doc breakdownDoc
-	err := m.col("breakdowns").FindOneAndUpdate(
+func (m *Mongo) UpdateFeature(ctx context.Context, p UpdateFeatureParams) (*model.Feature, error) {
+	var doc featureDoc
+	err := m.col("features").FindOneAndUpdate(
 		ctx,
 		bson.D{{Key: "_id", Value: p.ID.String()}},
 		bson.D{{Key: "$set", Value: bson.D{
@@ -451,14 +510,131 @@ func (m *Mongo) UpdateBreakdown(ctx context.Context, p UpdateBreakdownParams) (*
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store.UpdateBreakdown: %w", err)
+		return nil, fmt.Errorf("store.UpdateFeature: %w", err)
 	}
 	return doc.toModel(), nil
 }
 
-func (m *Mongo) DeleteBreakdown(ctx context.Context, id uuid.UUID) error {
-	if _, err := m.col("breakdowns").DeleteOne(ctx, bson.D{{Key: "_id", Value: id.String()}}); err != nil {
-		return fmt.Errorf("store.DeleteBreakdown: %w", err)
+func (m *Mongo) DeleteFeature(ctx context.Context, id uuid.UUID) error {
+	if _, err := m.col("features").DeleteOne(ctx, bson.D{{Key: "_id", Value: id.String()}}); err != nil {
+		return fmt.Errorf("store.DeleteFeature: %w", err)
+	}
+	return nil
+}
+
+// --- Stories ---------------------------------------------------------------------
+
+func (m *Mongo) ListStories(ctx context.Context, f StoryFilter) ([]model.Story, error) {
+	filter := bson.D{}
+	if f.ProjectID != nil {
+		filter = append(filter, bson.E{Key: "project_id", Value: f.ProjectID.String()})
+	}
+	if f.FeatureID != nil {
+		filter = append(filter, bson.E{Key: "feature_id", Value: f.FeatureID.String()})
+	}
+
+	pipeline := bson.A{
+		bson.D{{Key: "$match", Value: filter}},
+		addPriField,
+		sortByPriority,
+		bson.D{{Key: "$project", Value: bson.D{{Key: "_pri", Value: 0}}}},
+	}
+	cursor, err := m.col("stories").Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, fmt.Errorf("store.ListStories: %w", err)
+	}
+	defer cursor.Close(ctx)
+	var docs []storyDoc
+	if err := cursor.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("store.ListStories decode: %w", err)
+	}
+	result := make([]model.Story, len(docs))
+	for i, d := range docs {
+		result[i] = *d.toModel()
+	}
+	return result, nil
+}
+
+func (m *Mongo) GetStory(ctx context.Context, id uuid.UUID) (*model.Story, error) {
+	var doc storyDoc
+	err := m.col("stories").FindOne(ctx, bson.D{{Key: "_id", Value: id.String()}}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store.GetStory: %w", err)
+	}
+	return doc.toModel(), nil
+}
+
+func (m *Mongo) CreateStory(ctx context.Context, p CreateStoryParams) (*model.Story, error) {
+	now := time.Now()
+	doc := &storyDoc{
+		ID:          uuid.New().String(),
+		ProjectID:   p.ProjectID.String(),
+		Title:       p.Title,
+		Description: p.Description,
+		Verify:      p.Verify,
+		Acceptance:  p.Acceptance,
+		Status:      string(model.StoryTodo),
+		Priority:    string(p.Priority),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if p.FeatureID != nil {
+		s := p.FeatureID.String()
+		doc.FeatureID = &s
+	}
+	if _, err := m.col("stories").InsertOne(ctx, doc); err != nil {
+		return nil, fmt.Errorf("store.CreateStory: %w", err)
+	}
+	return doc.toModel(), nil
+}
+
+func (m *Mongo) UpdateStory(ctx context.Context, p UpdateStoryParams) (*model.Story, error) {
+	setFields := bson.D{
+		{Key: "title", Value: p.Title},
+		{Key: "description", Value: p.Description},
+		{Key: "verify", Value: p.Verify},
+		{Key: "acceptance", Value: p.Acceptance},
+		{Key: "priority", Value: string(p.Priority)},
+		{Key: "status", Value: string(p.Status)},
+		{Key: "updated_at", Value: time.Now()},
+	}
+	var update bson.D
+	if p.FeatureID != nil {
+		setFields = append(setFields, bson.E{Key: "feature_id", Value: p.FeatureID.String()})
+		update = bson.D{{Key: "$set", Value: setFields}}
+	} else {
+		update = bson.D{
+			{Key: "$set", Value: setFields},
+			{Key: "$unset", Value: bson.D{{Key: "feature_id", Value: ""}}},
+		}
+	}
+
+	var doc storyDoc
+	err := m.col("stories").FindOneAndUpdate(
+		ctx,
+		bson.D{{Key: "_id", Value: p.ID.String()}},
+		update,
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store.UpdateStory: %w", err)
+	}
+	return doc.toModel(), nil
+}
+
+func (m *Mongo) DeleteStory(ctx context.Context, id uuid.UUID) error {
+	// Cascade: a task cannot exist without its story.
+	if _, err := m.col("tasks").DeleteMany(ctx, bson.D{{Key: "story_id", Value: id.String()}}); err != nil {
+		return fmt.Errorf("store.DeleteStory tasks: %w", err)
+	}
+	if _, err := m.col("stories").DeleteOne(ctx, bson.D{{Key: "_id", Value: id.String()}}); err != nil {
+		return fmt.Errorf("store.DeleteStory: %w", err)
 	}
 	return nil
 }
@@ -466,14 +642,34 @@ func (m *Mongo) DeleteBreakdown(ctx context.Context, id uuid.UUID) error {
 // --- Tasks ---------------------------------------------------------------------
 
 func (m *Mongo) ListTasks(ctx context.Context, f TaskFilter) ([]model.Task, error) {
+	// Within a story, position order is the natural reading order; across a
+	// project, priority order matches how agents pick work.
+	if f.StoryID != nil {
+		filter := bson.D{{Key: "story_id", Value: f.StoryID.String()}}
+		if f.ProjectID != nil {
+			filter = append(filter, bson.E{Key: "project_id", Value: f.ProjectID.String()})
+		}
+		cursor, err := m.col("tasks").Find(ctx, filter,
+			options.Find().SetSort(bson.D{{Key: "position", Value: 1}}))
+		if err != nil {
+			return nil, fmt.Errorf("store.ListTasks: %w", err)
+		}
+		defer cursor.Close(ctx)
+		var docs []taskDoc
+		if err := cursor.All(ctx, &docs); err != nil {
+			return nil, fmt.Errorf("store.ListTasks decode: %w", err)
+		}
+		result := make([]model.Task, len(docs))
+		for i, d := range docs {
+			result[i] = *d.toModel()
+		}
+		return result, nil
+	}
+
 	filter := bson.D{}
 	if f.ProjectID != nil {
 		filter = append(filter, bson.E{Key: "project_id", Value: f.ProjectID.String()})
 	}
-	if f.BreakdownID != nil {
-		filter = append(filter, bson.E{Key: "breakdown_id", Value: f.BreakdownID.String()})
-	}
-
 	pipeline := bson.A{
 		bson.D{{Key: "$match", Value: filter}},
 		addPriField,
@@ -509,22 +705,32 @@ func (m *Mongo) GetTask(ctx context.Context, id uuid.UUID) (*model.Task, error) 
 }
 
 func (m *Mongo) CreateTask(ctx context.Context, p CreateTaskParams) (*model.Task, error) {
+	story, err := m.GetStory(ctx, p.StoryID)
+	if err != nil {
+		return nil, fmt.Errorf("store.CreateTask story lookup: %w", err)
+	}
+	if story == nil {
+		return nil, fmt.Errorf("store.CreateTask: story %s not found", p.StoryID)
+	}
+	n, err := m.col("tasks").CountDocuments(ctx,
+		bson.D{{Key: "story_id", Value: p.StoryID.String()}})
+	if err != nil {
+		return nil, fmt.Errorf("store.CreateTask count: %w", err)
+	}
 	now := time.Now()
 	doc := &taskDoc{
 		ID:          uuid.New().String(),
-		ProjectID:   p.ProjectID.String(),
+		ProjectID:   story.ProjectID.String(),
+		StoryID:     p.StoryID.String(),
 		Title:       p.Title,
 		Description: p.Description,
 		Verify:      p.Verify,
 		Acceptance:  p.Acceptance,
 		Status:      string(model.TaskTodo),
 		Priority:    string(p.Priority),
+		Position:    int(n),
 		CreatedAt:   now,
 		UpdatedAt:   now,
-	}
-	if p.BreakdownID != nil {
-		s := p.BreakdownID.String()
-		doc.BreakdownID = &s
 	}
 	if _, err := m.col("tasks").InsertOne(ctx, doc); err != nil {
 		return nil, fmt.Errorf("store.CreateTask: %w", err)
@@ -533,31 +739,20 @@ func (m *Mongo) CreateTask(ctx context.Context, p CreateTaskParams) (*model.Task
 }
 
 func (m *Mongo) UpdateTask(ctx context.Context, p UpdateTaskParams) (*model.Task, error) {
-	setFields := bson.D{
-		{Key: "title", Value: p.Title},
-		{Key: "description", Value: p.Description},
-		{Key: "verify", Value: p.Verify},
-		{Key: "acceptance", Value: p.Acceptance},
-		{Key: "priority", Value: string(p.Priority)},
-		{Key: "status", Value: string(p.Status)},
-		{Key: "updated_at", Value: time.Now()},
-	}
-	var update bson.D
-	if p.BreakdownID != nil {
-		setFields = append(setFields, bson.E{Key: "breakdown_id", Value: p.BreakdownID.String()})
-		update = bson.D{{Key: "$set", Value: setFields}}
-	} else {
-		update = bson.D{
-			{Key: "$set", Value: setFields},
-			{Key: "$unset", Value: bson.D{{Key: "breakdown_id", Value: ""}}},
-		}
-	}
-
 	var doc taskDoc
 	err := m.col("tasks").FindOneAndUpdate(
 		ctx,
 		bson.D{{Key: "_id", Value: p.ID.String()}},
-		update,
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "title", Value: p.Title},
+			{Key: "description", Value: p.Description},
+			{Key: "verify", Value: p.Verify},
+			{Key: "acceptance", Value: p.Acceptance},
+			{Key: "priority", Value: string(p.Priority)},
+			{Key: "status", Value: string(p.Status)},
+			{Key: "position", Value: p.Position},
+			{Key: "updated_at", Value: time.Now()},
+		}}},
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
@@ -645,6 +840,23 @@ func (m *Mongo) ClaimTask(ctx context.Context, id uuid.UUID, agentID string) (*m
 	if err != nil {
 		return nil, fmt.Errorf("store.ClaimTask: %w", err)
 	}
+
+	// Rollup: work has started, so a not-yet-started story moves to in_progress.
+	// Best effort — mongo standalone has no transactions; UpdateStory is the
+	// manual override if this second write is ever lost.
+	_, err = m.col("stories").UpdateOne(ctx,
+		bson.D{
+			{Key: "_id", Value: doc.StoryID},
+			{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{"todo", "claimed"}}}},
+		},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "status", Value: "in_progress"},
+			{Key: "updated_at", Value: now},
+		}}},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store.ClaimTask story rollup: %w", err)
+	}
 	return doc.toModel(), nil
 }
 
@@ -692,6 +904,29 @@ func (m *Mongo) CompleteTask(ctx context.Context, id uuid.UUID, result string) (
 	if err != nil {
 		return nil, fmt.Errorf("store.CompleteTask: %w", err)
 	}
+
+	// Rollup: the story is done once no sibling task remains open. Failed
+	// tasks intentionally block this — a planner resolves them via UpdateStory
+	// or by re-opening/deleting the task.
+	open, err := m.col("tasks").CountDocuments(ctx, bson.D{
+		{Key: "story_id", Value: doc.StoryID},
+		{Key: "status", Value: bson.D{{Key: "$ne", Value: "done"}}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store.CompleteTask story rollup count: %w", err)
+	}
+	if open == 0 {
+		_, err = m.col("stories").UpdateOne(ctx,
+			bson.D{{Key: "_id", Value: doc.StoryID}},
+			bson.D{{Key: "$set", Value: bson.D{
+				{Key: "status", Value: "done"},
+				{Key: "updated_at", Value: time.Now()},
+			}}},
+		)
+		if err != nil {
+			return nil, fmt.Errorf("store.CompleteTask story rollup: %w", err)
+		}
+	}
 	return doc.toModel(), nil
 }
 
@@ -713,6 +948,8 @@ func (m *Mongo) FailTask(ctx context.Context, id uuid.UUID, errMsg string) (*mod
 	if err != nil {
 		return nil, fmt.Errorf("store.FailTask: %w", err)
 	}
+	// The story is deliberately not auto-failed; failed task counts surface on
+	// the dashboard and a planner decides via UpdateStory.
 	return doc.toModel(), nil
 }
 

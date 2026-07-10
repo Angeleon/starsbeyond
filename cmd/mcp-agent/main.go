@@ -48,7 +48,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "list_projects",
-		Description: "List all projects with task counts (total, done, failed, pending).",
+		Description: "List all projects with story counts (total, done, failed, pending).",
 		InputSchema: obj(nil),
 		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
 			projects, err := st.ListProjects(ctx)
@@ -61,7 +61,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "get_project_context",
-		Description: "Get the full context for a project as AGENTS.md: overview, context files, skills, and task workflow instructions.",
+		Description: "Get the full context for a project as AGENTS.md: overview, context files, skills, and story workflow instructions.",
 		InputSchema: obj(map[string]any{
 			"project": strProp("Project ID (UUID) or key, e.g. 'sb'"),
 		}, "project"),
@@ -82,11 +82,11 @@ func main() {
 	})
 
 	srv.Add(&mcp.Tool{
-		Name:        "list_tasks",
-		Description: "List tasks for a project ordered by priority. Optionally filter to a specific breakdown.",
+		Name:        "list_stories",
+		Description: "List stories for a project ordered by priority. Optionally filter to a specific feature.",
 		InputSchema: obj(map[string]any{
 			"project":      strProp("Project ID (UUID) or key"),
-			"breakdown_id": strProp("Breakdown UUID to filter by (optional)"),
+			"feature_id": strProp("Feature UUID to filter by (optional)"),
 		}, "project"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			proj, err := resolveProject(ctx, st, str(args, "project"))
@@ -96,11 +96,48 @@ func main() {
 			if proj == nil {
 				return "project not found", nil
 			}
-			f := store.TaskFilter{ProjectID: &proj.ID}
-			if s := str(args, "breakdown_id"); s != "" {
+			f := store.StoryFilter{ProjectID: &proj.ID}
+			if s := str(args, "feature_id"); s != "" {
 				if bid, err := uuid.Parse(s); err == nil {
-					f.BreakdownID = &bid
+					f.FeatureID = &bid
 				}
+			}
+			stories, err := st.ListStories(ctx, f)
+			if err != nil {
+				return "", err
+			}
+			return toJSON(stories), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "list_tasks",
+		Description: "List the granular tasks inside a story (ordered by position), or all tasks in a project (ordered by priority).",
+		InputSchema: obj(map[string]any{
+			"project":  strProp("Project ID (UUID) or key (required unless story_id is given)"),
+			"story_id": strProp("Story UUID to list tasks for (optional)"),
+		}),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			var f store.TaskFilter
+			if s := str(args, "story_id"); s != "" {
+				sid, err := uuid.Parse(s)
+				if err != nil {
+					return "", fmt.Errorf("invalid story_id: %w", err)
+				}
+				f.StoryID = &sid
+			}
+			if p := str(args, "project"); p != "" {
+				proj, err := resolveProject(ctx, st, p)
+				if err != nil {
+					return "", err
+				}
+				if proj == nil {
+					return "project not found", nil
+				}
+				f.ProjectID = &proj.ID
+			}
+			if f.StoryID == nil && f.ProjectID == nil {
+				return "", fmt.Errorf("either project or story_id is required")
 			}
 			tasks, err := st.ListTasks(ctx, f)
 			if err != nil {
@@ -144,7 +181,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "claim_task",
-		Description: "Atomically claim a task for this agent. Returns an error if another agent already claimed it. Always call this before starting work on a task.",
+		Description: "Atomically claim a task for this agent; the parent story moves to in_progress. Returns an error if another agent already claimed it. Always call this before starting work on a task.",
 		InputSchema: obj(map[string]any{
 			"task_id": strProp("Task UUID to claim"),
 			"agent":   strProp("Agent identifier, e.g. 'claude-sonnet-4-6' or a custom name"),
@@ -190,7 +227,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "complete_task",
-		Description: "Mark a task as done. Provide a clear summary of what was accomplished and how acceptance criteria were met.",
+		Description: "Mark a task as done. When the story's last open task completes, the story is marked done automatically. Provide a clear summary of what was accomplished and how acceptance criteria were met.",
 		InputSchema: obj(map[string]any{
 			"task_id": strProp("Task UUID"),
 			"result":  strProp("Summary of what was accomplished"),
@@ -209,7 +246,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "fail_task",
-		Description: "Mark a task as failed. Explain what went wrong and what was tried so a planner can reassign or adjust the task.",
+		Description: "Mark a task as failed. The parent story is not auto-failed; explain what went wrong and what was tried so a planner can reassign or adjust.",
 		InputSchema: obj(map[string]any{
 			"task_id": strProp("Task UUID"),
 			"error":   strProp("What went wrong and what was tried"),
@@ -317,12 +354,16 @@ func buildAgentsMD(
 	}
 
 	b.WriteString("## Task Workflow (MCP Tools)\n\n")
-	b.WriteString("Use these MCP tools (starsbeyond-agent server) to manage your task lifecycle:\n\n")
+	b.WriteString("Work is organised as project → feature → story → task; you claim and execute tasks. ")
+	b.WriteString("The parent story tracks progress automatically: your first claim moves it to in_progress, ")
+	b.WriteString("and completing its last open task marks it done.\n\n")
+	b.WriteString("Use these MCP tools (starsbeyond-agent server):\n\n")
 	b.WriteString("1. `next_task` — get the highest-priority unclaimed task\n")
 	b.WriteString("2. `claim_task` — atomically claim it before starting work\n")
 	b.WriteString("3. `progress_task` — append notes as you discover things\n")
 	b.WriteString("4. `complete_task` — mark done with a result summary\n")
 	b.WriteString("5. `fail_task` — mark failed with an explanation\n")
+	b.WriteString("\nUse `list_stories` and `list_tasks` to see how your task fits the bigger picture.\n")
 
 	return b.String()
 }

@@ -59,7 +59,8 @@ func (h *Handlers) AgentNextTask(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, task)
 }
 
-// AgentClaimTask atomically claims a task for an agent.
+// AgentClaimTask atomically claims a task for an agent. The parent story
+// moves to in_progress.
 // POST /api/tasks/{id}/claim   body: {"agent":"junior-dev"}
 func (h *Handlers) AgentClaimTask(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -113,7 +114,8 @@ func (h *Handlers) AgentProgressTask(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, task)
 }
 
-// AgentDoneTask marks a task as done with a result.
+// AgentDoneTask marks a task as done with a result. When the last open task
+// of a story completes, the story is marked done automatically.
 // POST /api/tasks/{id}/done   body: {"result":"..."}
 func (h *Handlers) AgentDoneTask(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -137,7 +139,8 @@ func (h *Handlers) AgentDoneTask(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// AgentFailTask marks a task as failed with an error message.
+// AgentFailTask marks a task as failed with an error message. The parent
+// story is not auto-failed; a planner resolves it.
 // POST /api/tasks/{id}/fail   body: {"error":"..."}
 func (h *Handlers) AgentFailTask(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -273,7 +276,9 @@ func buildAgentsMD(
 
 	// Starsbeyond API reference
 	b.WriteString("## Starsbeyond Task API\n\n")
-	b.WriteString("Use these endpoints to manage your task lifecycle:\n\n")
+	b.WriteString("Work is organised as project → feature → story → task. Agents claim and execute tasks; ")
+	b.WriteString("the parent story tracks progress automatically (first claim moves it to in_progress, ")
+	b.WriteString("completing its last open task marks it done).\n\n")
 	b.WriteString("```\n")
 	if p.Key != nil {
 		fmt.Fprintf(&b, "# Get next available task\nGET /api/tasks/next?project=%s\n\n", *p.Key)
@@ -288,39 +293,29 @@ func buildAgentsMD(
 	b.WriteString("POST /api/tasks/<id>/done\n{\"result\": \"...\"}\n\n")
 	b.WriteString("# Mark failed\n")
 	b.WriteString("POST /api/tasks/<id>/fail\n{\"error\": \"...\"}\n\n")
-	b.WriteString("# Create a new task\n")
-	if p.Key != nil {
-		fmt.Fprintf(&b, "POST /api/projects/%s/tasks\n", *p.Key)
-	} else {
-		fmt.Fprintf(&b, "POST /api/projects/%s/tasks\n", p.ID)
-	}
+	b.WriteString("# Create a new task inside a story\n")
+	b.WriteString("POST /api/stories/<story-id>/tasks\n")
 	b.WriteString("{\"title\": \"\", \"description\": \"\", \"verify\": \"\", \"acceptance\": \"\", \"priority\": \"medium\"}\n")
 	b.WriteString("```\n")
 
 	return b.String()
 }
 
-// AgentCreateTask lets the senior agent add a new task to a project.
-// POST /api/projects/{id}/tasks
+// AgentCreateTask lets an agent add a granular task to a story.
+// POST /api/stories/{id}/tasks
 func (h *Handlers) AgentCreateTask(w http.ResponseWriter, r *http.Request) {
-	proj, err := resolveProject(r.Context(), h.store, chi.URLParam(r, "id"))
+	storyID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
+		respondError(w, http.StatusBadRequest, "invalid story ID")
 		return
 	}
-	if proj == nil {
-		respondError(w, http.StatusNotFound, "project not found")
-		return
-	}
-	projectID := proj.ID
 
 	var body struct {
-		BreakdownID *string `json:"breakdown_id"`
-		Title       string  `json:"title"`
-		Description string  `json:"description"`
-		Verify      string  `json:"verify"`
-		Acceptance  string  `json:"acceptance"`
-		Priority    string  `json:"priority"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Verify      string `json:"verify"`
+		Acceptance  string `json:"acceptance"`
+		Priority    string `json:"priority"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid JSON body")
@@ -332,16 +327,8 @@ func (h *Handlers) AgentCreateTask(w http.ResponseWriter, r *http.Request) {
 		priority = model.PriorityMedium
 	}
 
-	var breakdownID *uuid.UUID
-	if body.BreakdownID != nil && *body.BreakdownID != "" {
-		if bid, err := uuid.Parse(*body.BreakdownID); err == nil {
-			breakdownID = &bid
-		}
-	}
-
 	task, err := h.store.CreateTask(r.Context(), store.CreateTaskParams{
-		ProjectID:   projectID,
-		BreakdownID: breakdownID,
+		StoryID:     storyID,
 		Title:       body.Title,
 		Description: body.Description,
 		Verify:      body.Verify,

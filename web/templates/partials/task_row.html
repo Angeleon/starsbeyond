@@ -1,42 +1,38 @@
 {{define "partials/task_row.html"}}
-{{$t := .Task}}
-{{$bdTitles := .BreakdownTitles}}
 <tr class="border-b last:border-0 hover:bg-gray-50">
-  <td class="px-4 py-2 font-medium">{{$t.Title}}</td>
-  <td class="px-4 py-2 text-gray-500 text-sm">
-    {{if $t.BreakdownID}}{{index $bdTitles (print $t.BreakdownID)}}{{end}}
-  </td>
+  <td class="px-4 py-2 text-gray-400 text-xs">{{.Position}}</td>
+  <td class="px-4 py-2 font-medium">{{.Title}}</td>
   <td class="px-4 py-2">
-    {{if eq (print $t.Priority) "critical"}}
+    {{if eq (print .Priority) "critical"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">critical</span>
-    {{else if eq (print $t.Priority) "high"}}
+    {{else if eq (print .Priority) "high"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">high</span>
-    {{else if eq (print $t.Priority) "medium"}}
+    {{else if eq (print .Priority) "medium"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">medium</span>
     {{else}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">low</span>
     {{end}}
   </td>
   <td class="px-4 py-2">
-    {{if eq (print $t.Status) "todo"}}
+    {{if eq (print .Status) "todo"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">todo</span>
-    {{else if eq (print $t.Status) "claimed"}}
+    {{else if eq (print .Status) "claimed"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700">claimed</span>
-    {{else if eq (print $t.Status) "in_progress"}}
+    {{else if eq (print .Status) "in_progress"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">in progress</span>
-    {{else if eq (print $t.Status) "done"}}
+    {{else if eq (print .Status) "done"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700">done</span>
-    {{else if eq (print $t.Status) "failed"}}
+    {{else if eq (print .Status) "failed"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">failed</span>
     {{end}}
   </td>
-  <td class="px-4 py-2 text-gray-500 text-xs">{{if $t.ClaimedBy}}{{$t.ClaimedBy}}{{end}}</td>
+  <td class="px-4 py-2 text-gray-500 text-xs">{{if .ClaimedBy}}{{.ClaimedBy}}{{end}}</td>
   <td class="px-4 py-2 text-right flex gap-2 justify-end">
-    <a href="/tasks/{{$t.ID}}/edit"
+    <a href="/tasks/{{.ID}}/edit"
        class="text-blue-500 hover:text-blue-700 text-xs px-2 py-0.5 rounded hover:bg-blue-50">
       Edit
     </a>
-    <button hx-delete="/tasks/{{$t.ID}}"
+    <button hx-delete="/tasks/{{.ID}}"
             hx-target="closest tr"
             hx-swap="outerHTML"
             hx-confirm="Delete this task?"

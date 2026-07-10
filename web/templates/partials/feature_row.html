@@ -1,4 +1,4 @@
-{{define "partials/breakdown_row.html"}}
+{{define "partials/feature_row.html"}}
 <li class="flex items-center justify-between bg-white rounded border px-3 py-2 text-sm">
   <div>
     <span class="font-medium">{{.Title}}</span>
@@ -12,10 +12,10 @@
     {{else if eq (print .Status) "completed"}}
       <span class="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700">completed</span>
     {{end}}
-    <button hx-delete="/breakdowns/{{.ID}}"
+    <button hx-delete="/features/{{.ID}}"
             hx-target="closest li"
             hx-swap="outerHTML"
-            hx-confirm="Delete this breakdown?"
+            hx-confirm="Delete this feature?"
             class="text-red-500 hover:text-red-700 text-xs px-2 py-0.5 rounded hover:bg-red-50">
       Delete
     </button>

@@ -18,21 +18,30 @@ type Store interface {
 	UpdateProject(ctx context.Context, p UpdateProjectParams) (*model.Project, error)
 	DeleteProject(ctx context.Context, id uuid.UUID) error
 
-	// Breakdowns
-	ListBreakdowns(ctx context.Context, projectID uuid.UUID) ([]model.Breakdown, error)
-	GetBreakdown(ctx context.Context, id uuid.UUID) (*model.Breakdown, error)
-	CreateBreakdown(ctx context.Context, p CreateBreakdownParams) (*model.Breakdown, error)
-	UpdateBreakdown(ctx context.Context, p UpdateBreakdownParams) (*model.Breakdown, error)
-	DeleteBreakdown(ctx context.Context, id uuid.UUID) error
+	// Features
+	ListFeatures(ctx context.Context, projectID uuid.UUID) ([]model.Feature, error)
+	GetFeature(ctx context.Context, id uuid.UUID) (*model.Feature, error)
+	CreateFeature(ctx context.Context, p CreateFeatureParams) (*model.Feature, error)
+	UpdateFeature(ctx context.Context, p UpdateFeatureParams) (*model.Feature, error)
+	DeleteFeature(ctx context.Context, id uuid.UUID) error
 
-	// Tasks
+	// Stories
+	ListStories(ctx context.Context, f StoryFilter) ([]model.Story, error)
+	GetStory(ctx context.Context, id uuid.UUID) (*model.Story, error)
+	CreateStory(ctx context.Context, p CreateStoryParams) (*model.Story, error)
+	UpdateStory(ctx context.Context, p UpdateStoryParams) (*model.Story, error)
+	DeleteStory(ctx context.Context, id uuid.UUID) error
+
+	// Tasks (granular units of work inside a story)
 	ListTasks(ctx context.Context, f TaskFilter) ([]model.Task, error)
 	GetTask(ctx context.Context, id uuid.UUID) (*model.Task, error)
 	CreateTask(ctx context.Context, p CreateTaskParams) (*model.Task, error)
 	UpdateTask(ctx context.Context, p UpdateTaskParams) (*model.Task, error)
 	DeleteTask(ctx context.Context, id uuid.UUID) error
 
-	// Agent operations
+	// Agent operations. Agents claim and execute granular tasks; the parent
+	// story's status rolls up automatically (claim → in_progress, last task
+	// done → done). UpdateStory remains the manual override.
 	NextClaimableTask(ctx context.Context, f ClaimFilter) (*model.Task, error)
 	ClaimTask(ctx context.Context, id uuid.UUID, agentID string) (*model.Task, error)
 	ProgressTask(ctx context.Context, id uuid.UUID, note string) (*model.Task, error)
@@ -74,23 +83,48 @@ type UpdateProjectParams struct {
 	Status      model.ProjectStatus
 }
 
-type CreateBreakdownParams struct {
+type CreateFeatureParams struct {
 	ProjectID   uuid.UUID
 	Title       string
 	Description string
 }
 
-type UpdateBreakdownParams struct {
+type UpdateFeatureParams struct {
 	ID          uuid.UUID
 	Title       string
 	Description string
 	Position    int
-	Status      model.BreakdownStatus
+	Status      model.FeatureStatus
+}
+
+type CreateStoryParams struct {
+	ProjectID   uuid.UUID
+	FeatureID *uuid.UUID
+	Title       string
+	Description string
+	Verify      string
+	Acceptance  string
+	Priority    model.Priority
+}
+
+type UpdateStoryParams struct {
+	ID          uuid.UUID
+	FeatureID *uuid.UUID
+	Title       string
+	Description string
+	Verify      string
+	Acceptance  string
+	Priority    model.Priority
+	Status      model.StoryStatus
+}
+
+type StoryFilter struct {
+	ProjectID   *uuid.UUID
+	FeatureID *uuid.UUID
 }
 
 type CreateTaskParams struct {
-	ProjectID   uuid.UUID
-	BreakdownID *uuid.UUID
+	StoryID     uuid.UUID
 	Title       string
 	Description string
 	Verify      string
@@ -100,18 +134,18 @@ type CreateTaskParams struct {
 
 type UpdateTaskParams struct {
 	ID          uuid.UUID
-	BreakdownID *uuid.UUID
 	Title       string
 	Description string
 	Verify      string
 	Acceptance  string
 	Priority    model.Priority
 	Status      model.TaskStatus
+	Position    int
 }
 
 type TaskFilter struct {
-	ProjectID   *uuid.UUID
-	BreakdownID *uuid.UUID
+	ProjectID *uuid.UUID
+	StoryID   *uuid.UUID
 }
 
 type ClaimFilter struct {

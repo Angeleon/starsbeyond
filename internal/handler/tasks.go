@@ -10,12 +10,48 @@ import (
 	"github.com/angeleon/starsbeyond/internal/store"
 )
 
-// TaskCreate handles form submission to create a task.
-// POST /projects/{id}/tasks
+// StoryDetail renders a story with its granular tasks.
+// GET /stories/{id}
+func (h *Handlers) StoryDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid story ID", http.StatusBadRequest)
+		return
+	}
+
+	story, err := h.store.GetStory(r.Context(), id)
+	if err != nil || story == nil {
+		http.Error(w, "story not found", http.StatusNotFound)
+		return
+	}
+
+	tasks, err := h.store.ListTasks(r.Context(), store.TaskFilter{StoryID: &id})
+	if err != nil {
+		http.Error(w, "failed to list tasks: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	featureTitle := ""
+	if story.FeatureID != nil {
+		if ft, err := h.store.GetFeature(r.Context(), *story.FeatureID); err == nil && ft != nil {
+			featureTitle = ft.Title
+		}
+	}
+
+	h.templates.ExecuteTemplate(w, "story_detail.html", map[string]any{
+		"Title":        story.Title,
+		"Story":        story,
+		"FeatureTitle": featureTitle,
+		"Tasks":        tasks,
+	})
+}
+
+// TaskCreate handles form submission to create a task within a story.
+// POST /stories/{id}/tasks
 func (h *Handlers) TaskCreate(w http.ResponseWriter, r *http.Request) {
-	projectID, err := h.projectIDFromParam(r, "id")
-	if err != nil || projectID == (uuid.UUID{}) {
-		http.Error(w, "project not found", http.StatusNotFound)
+	storyID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid story ID", http.StatusBadRequest)
 		return
 	}
 
@@ -29,16 +65,8 @@ func (h *Handlers) TaskCreate(w http.ResponseWriter, r *http.Request) {
 		priority = model.PriorityMedium
 	}
 
-	var breakdownID *uuid.UUID
-	if s := r.FormValue("breakdown_id"); s != "" {
-		if bid, err := uuid.Parse(s); err == nil {
-			breakdownID = &bid
-		}
-	}
-
 	task, err := h.store.CreateTask(r.Context(), store.CreateTaskParams{
-		ProjectID:   projectID,
-		BreakdownID: breakdownID,
+		StoryID:     storyID,
 		Title:       r.FormValue("title"),
 		Description: r.FormValue("description"),
 		Verify:      r.FormValue("verify"),
@@ -51,20 +79,10 @@ func (h *Handlers) TaskCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isHTMX(r) {
-		// For new tasks we have no breakdown title cache; fetch it if set.
-		bdTitles := map[string]string{}
-		if task.BreakdownID != nil {
-			if bd, err := h.store.GetBreakdown(r.Context(), *task.BreakdownID); err == nil && bd != nil {
-				bdTitles[bd.ID.String()] = bd.Title
-			}
-		}
-		h.templates.ExecuteTemplate(w, "partials/task_row.html", map[string]any{
-			"Task":            task,
-			"BreakdownTitles": bdTitles,
-		})
+		h.templates.ExecuteTemplate(w, "partials/task_row.html", task)
 		return
 	}
-	http.Redirect(w, r, "/projects/"+projectID.String(), http.StatusSeeOther)
+	http.Redirect(w, r, "/stories/"+storyID.String(), http.StatusSeeOther)
 }
 
 // TaskEditForm renders the edit form for a task.
@@ -82,16 +100,9 @@ func (h *Handlers) TaskEditForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	breakdowns, err := h.store.ListBreakdowns(r.Context(), task.ProjectID)
-	if err != nil {
-		http.Error(w, "failed to list breakdowns: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
 	h.templates.ExecuteTemplate(w, "task_edit.html", map[string]any{
-		"Title":      "Edit Task",
-		"Task":       task,
-		"Breakdowns": breakdowns,
+		"Title": "Edit Task",
+		"Task":  task,
 	})
 }
 
@@ -120,28 +131,21 @@ func (h *Handlers) TaskUpdate(w http.ResponseWriter, r *http.Request) {
 		priority = task.Priority
 	}
 
-	var breakdownID *uuid.UUID
-	if s := r.FormValue("breakdown_id"); s != "" {
-		if bid, err := uuid.Parse(s); err == nil {
-			breakdownID = &bid
-		}
-	}
-
 	if _, err := h.store.UpdateTask(r.Context(), store.UpdateTaskParams{
 		ID:          id,
-		BreakdownID: breakdownID,
 		Title:       r.FormValue("title"),
 		Description: r.FormValue("description"),
 		Verify:      r.FormValue("verify"),
 		Acceptance:  r.FormValue("acceptance"),
 		Priority:    priority,
 		Status:      task.Status,
+		Position:    task.Position,
 	}); err != nil {
 		http.Error(w, "failed to update task: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	http.Redirect(w, r, "/projects/"+task.ProjectID.String(), http.StatusSeeOther)
+	http.Redirect(w, r, "/stories/"+task.StoryID.String(), http.StatusSeeOther)
 }
 
 // TaskDelete removes a task.

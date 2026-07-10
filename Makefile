@@ -1,4 +1,4 @@
-.PHONY: run build build-mcp build-all test test-cover lint migrate
+.PHONY: run build build-mcp build-all test test-cover lint migrate-hierarchy
 
 include .env
 export
@@ -24,5 +24,5 @@ test-cover:
 lint:
 	golangci-lint run ./...
 
-migrate:
-	go run ./cmd/starsbeyond -migrate-only
+migrate-hierarchy:
+	go run ./cmd/migrate-hierarchy -step=$(STEP)

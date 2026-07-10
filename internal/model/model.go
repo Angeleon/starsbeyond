@@ -15,12 +15,22 @@ const (
 	ProjectArchived  ProjectStatus = "archived"
 )
 
-type BreakdownStatus string
+type FeatureStatus string
 
 const (
-	BreakdownPending    BreakdownStatus = "pending"
-	BreakdownInProgress BreakdownStatus = "in_progress"
-	BreakdownCompleted  BreakdownStatus = "completed"
+	FeaturePending    FeatureStatus = "pending"
+	FeatureInProgress FeatureStatus = "in_progress"
+	FeatureCompleted  FeatureStatus = "completed"
+)
+
+type StoryStatus string
+
+const (
+	StoryTodo       StoryStatus = "todo"
+	StoryClaimed    StoryStatus = "claimed"
+	StoryInProgress StoryStatus = "in_progress"
+	StoryDone       StoryStatus = "done"
+	StoryFailed     StoryStatus = "failed"
 )
 
 type TaskStatus string
@@ -61,27 +71,48 @@ type Project struct {
 	UpdatedAt   time.Time     `json:"updated_at"`
 }
 
-type Breakdown struct {
+type Feature struct {
 	ID          uuid.UUID       `json:"id"`
 	ProjectID   uuid.UUID       `json:"project_id"`
 	Title       string          `json:"title"`
 	Description string          `json:"description"`
 	Position    int             `json:"position"`
-	Status      BreakdownStatus `json:"status"`
+	Status      FeatureStatus `json:"status"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
+type Story struct {
+	ID          uuid.UUID  `json:"id"`
+	ProjectID   uuid.UUID  `json:"project_id"`
+	FeatureID *uuid.UUID `json:"feature_id,omitempty"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Verify      string     `json:"verify"`
+	Acceptance  string     `json:"acceptance"`
+	Status      StoryStatus `json:"status"`
+	Priority    Priority   `json:"priority"`
+	ClaimedBy   *string    `json:"claimed_by,omitempty"`
+	ClaimedAt   *time.Time `json:"claimed_at,omitempty"`
+	Result      *string    `json:"result,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Task is the granular unit of work inside a Story; it is what agents claim
+// and execute. ProjectID is denormalized from the parent story so claim
+// queries stay single-collection.
 type Task struct {
 	ID          uuid.UUID  `json:"id"`
 	ProjectID   uuid.UUID  `json:"project_id"`
-	BreakdownID *uuid.UUID `json:"breakdown_id,omitempty"`
+	StoryID     uuid.UUID  `json:"story_id"`
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
 	Verify      string     `json:"verify"`
 	Acceptance  string     `json:"acceptance"`
 	Status      TaskStatus `json:"status"`
 	Priority    Priority   `json:"priority"`
+	Position    int        `json:"position"`
 	ClaimedBy   *string    `json:"claimed_by,omitempty"`
 	ClaimedAt   *time.Time `json:"claimed_at,omitempty"`
 	Result      *string    `json:"result,omitempty"`
@@ -108,8 +139,8 @@ type Skill struct {
 // ProjectWithCounts is used on the dashboard.
 type ProjectWithCounts struct {
 	Project
-	TotalTasks    int `json:"total_tasks"`
-	DoneTasks     int `json:"done_tasks"`
-	FailedTasks   int `json:"failed_tasks"`
-	PendingTasks  int `json:"pending_tasks"`
+	TotalStories    int `json:"total_stories"`
+	DoneStories     int `json:"done_stories"`
+	FailedStories   int `json:"failed_stories"`
+	PendingStories  int `json:"pending_stories"`
 }

@@ -2,7 +2,7 @@
 {{template "head" .}}
 
 <div class="mb-6">
-  <a href="javascript:history.back()" class="text-sm text-blue-600 hover:underline">← Back</a>
+  <a href="/stories/{{.Task.StoryID}}" class="text-sm text-blue-600 hover:underline">← Back to story</a>
 </div>
 
 <div class="max-w-2xl">
@@ -41,16 +41,6 @@
           <option value="medium"   {{if eq (print .Task.Priority) "medium"}}selected{{end}}>Medium</option>
           <option value="high"     {{if eq (print .Task.Priority) "high"}}selected{{end}}>High</option>
           <option value="critical" {{if eq (print .Task.Priority) "critical"}}selected{{end}}>Critical</option>
-        </select>
-      </div>
-
-      <div>
-        <label class="block text-sm font-medium mb-1" for="breakdown_id">Breakdown</label>
-        <select id="breakdown_id" name="breakdown_id" class="w-full border rounded px-3 py-2">
-          <option value="">— none —</option>
-          {{range .Breakdowns}}
-          <option value="{{.ID}}" {{if and $.Task.BreakdownID (eq (print $.Task.BreakdownID) (print .ID))}}selected{{end}}>{{.Title}}</option>
-          {{end}}
         </select>
       </div>
     </div>

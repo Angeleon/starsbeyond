@@ -49,7 +49,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "list_projects",
-		Description: "List all projects with task counts.",
+		Description: "List all projects with story counts.",
 		InputSchema: obj(nil),
 		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
 			projects, err := st.ListProjects(ctx)
@@ -62,7 +62,7 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "create_project",
-		Description: "Create a new project. The key is a short slug used in URLs and task queries.",
+		Description: "Create a new project. The key is a short slug used in URLs and story queries.",
 		InputSchema: obj(map[string]any{
 			"key":         strProp("Short unique identifier, e.g. 'sb'"),
 			"name":        strProp("Project name"),
@@ -89,11 +89,11 @@ func main() {
 		},
 	})
 
-	// --- Breakdowns ---
+	// --- Features ---
 
 	srv.Add(&mcp.Tool{
-		Name:        "list_breakdowns",
-		Description: "List all breakdowns (phases/milestones) for a project, ordered by position.",
+		Name:        "list_features",
+		Description: "List all features (phases/milestones) for a project, ordered by position.",
 		InputSchema: obj(map[string]any{
 			"project": strProp("Project ID (UUID) or key"),
 		}, "project"),
@@ -105,20 +105,20 @@ func main() {
 			if proj == nil {
 				return "project not found", nil
 			}
-			breakdowns, err := st.ListBreakdowns(ctx, proj.ID)
+			features, err := st.ListFeatures(ctx, proj.ID)
 			if err != nil {
 				return "", err
 			}
-			return toJSON(breakdowns), nil
+			return toJSON(features), nil
 		},
 	})
 
 	srv.Add(&mcp.Tool{
-		Name:        "create_breakdown",
-		Description: "Create a new breakdown (phase/milestone) for a project. Breakdowns group related tasks and are ordered by position.",
+		Name:        "create_feature",
+		Description: "Create a new feature (a cohesive piece of functionality) for a project. Features group related stories and are ordered by position.",
 		InputSchema: obj(map[string]any{
 			"project":     strProp("Project ID (UUID) or key"),
-			"title":       strProp("Breakdown title"),
+			"title":       strProp("Feature title"),
 			"description": strProp("What this phase covers"),
 		}, "project", "title"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -129,7 +129,7 @@ func main() {
 			if proj == nil {
 				return "project not found", nil
 			}
-			bd, err := st.CreateBreakdown(ctx, store.CreateBreakdownParams{
+			ft, err := st.CreateFeature(ctx, store.CreateFeatureParams{
 				ProjectID:   proj.ID,
 				Title:       str(args, "title"),
 				Description: str(args, "description"),
@@ -137,15 +137,15 @@ func main() {
 			if err != nil {
 				return "", err
 			}
-			return toJSON(bd), nil
+			return toJSON(ft), nil
 		},
 	})
 
 	srv.Add(&mcp.Tool{
-		Name:        "update_breakdown",
-		Description: "Update a breakdown's title, description, position, or status. Omitted fields keep their current values.",
+		Name:        "update_feature",
+		Description: "Update a feature's title, description, position, or status. Omitted fields keep their current values.",
 		InputSchema: obj(map[string]any{
-			"breakdown_id": strProp("Breakdown UUID"),
+			"feature_id": strProp("Feature UUID"),
 			"title":        strProp("New title (optional)"),
 			"description":  strProp("New description (optional)"),
 			"position":     map[string]any{"type": "integer", "description": "Display order (optional)"},
@@ -154,18 +154,18 @@ func main() {
 				"enum":        []string{"pending", "in_progress", "completed"},
 				"description": "New status (optional)",
 			},
-		}, "breakdown_id"),
+		}, "feature_id"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
-			id, err := uuid.Parse(str(args, "breakdown_id"))
+			id, err := uuid.Parse(str(args, "feature_id"))
 			if err != nil {
-				return "", fmt.Errorf("invalid breakdown_id: %w", err)
+				return "", fmt.Errorf("invalid feature_id: %w", err)
 			}
-			existing, err := st.GetBreakdown(ctx, id)
+			existing, err := st.GetFeature(ctx, id)
 			if err != nil {
 				return "", err
 			}
 			if existing == nil {
-				return "breakdown not found", nil
+				return "feature not found", nil
 			}
 
 			title := str(args, "title")
@@ -184,10 +184,10 @@ func main() {
 			}
 			status := existing.Status
 			if s := str(args, "status"); s != "" {
-				status = model.BreakdownStatus(s)
+				status = model.FeatureStatus(s)
 			}
 
-			bd, err := st.UpdateBreakdown(ctx, store.UpdateBreakdownParams{
+			ft, err := st.UpdateFeature(ctx, store.UpdateFeatureParams{
 				ID:          id,
 				Title:       title,
 				Description: description,
@@ -197,36 +197,36 @@ func main() {
 			if err != nil {
 				return "", err
 			}
-			return toJSON(bd), nil
+			return toJSON(ft), nil
 		},
 	})
 
 	srv.Add(&mcp.Tool{
-		Name:        "delete_breakdown",
-		Description: "Delete a breakdown. Tasks assigned to it become unassigned (breakdown_id set to null).",
+		Name:        "delete_feature",
+		Description: "Delete a feature. Stories assigned to it become unassigned (feature_id set to null).",
 		InputSchema: obj(map[string]any{
-			"breakdown_id": strProp("Breakdown UUID"),
-		}, "breakdown_id"),
+			"feature_id": strProp("Feature UUID"),
+		}, "feature_id"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
-			id, err := uuid.Parse(str(args, "breakdown_id"))
+			id, err := uuid.Parse(str(args, "feature_id"))
 			if err != nil {
-				return "", fmt.Errorf("invalid breakdown_id: %w", err)
+				return "", fmt.Errorf("invalid feature_id: %w", err)
 			}
-			if err := st.DeleteBreakdown(ctx, id); err != nil {
+			if err := st.DeleteFeature(ctx, id); err != nil {
 				return "", err
 			}
-			return "breakdown deleted", nil
+			return "feature deleted", nil
 		},
 	})
 
-	// --- Tasks ---
+	// --- Stories ---
 
 	srv.Add(&mcp.Tool{
-		Name:        "list_tasks",
-		Description: "List tasks for a project ordered by priority. Optionally filter by breakdown.",
+		Name:        "list_stories",
+		Description: "List stories for a project ordered by priority. Optionally filter by feature.",
 		InputSchema: obj(map[string]any{
 			"project":      strProp("Project ID (UUID) or key"),
-			"breakdown_id": strProp("Breakdown UUID to filter by (optional)"),
+			"feature_id": strProp("Feature UUID to filter by (optional)"),
 		}, "project"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			proj, err := resolveProject(ctx, st, str(args, "project"))
@@ -236,34 +236,34 @@ func main() {
 			if proj == nil {
 				return "project not found", nil
 			}
-			f := store.TaskFilter{ProjectID: &proj.ID}
-			if s := str(args, "breakdown_id"); s != "" {
+			f := store.StoryFilter{ProjectID: &proj.ID}
+			if s := str(args, "feature_id"); s != "" {
 				if bid, err := uuid.Parse(s); err == nil {
-					f.BreakdownID = &bid
+					f.FeatureID = &bid
 				}
 			}
-			tasks, err := st.ListTasks(ctx, f)
+			stories, err := st.ListStories(ctx, f)
 			if err != nil {
 				return "", err
 			}
-			return toJSON(tasks), nil
+			return toJSON(stories), nil
 		},
 	})
 
 	srv.Add(&mcp.Tool{
-		Name:        "create_task",
-		Description: "Create a new task. Include clear verify steps (how to confirm it's done) and acceptance criteria (what done looks like).",
+		Name:        "create_story",
+		Description: "Create a new story. Include clear verify steps (how to confirm it's done) and acceptance criteria (what done looks like).",
 		InputSchema: obj(map[string]any{
 			"project":      strProp("Project ID (UUID) or key"),
-			"breakdown_id": strProp("Breakdown UUID to assign to (optional)"),
-			"title":        strProp("Short task title"),
+			"feature_id": strProp("Feature UUID to assign to (optional)"),
+			"title":        strProp("Short story title"),
 			"description":  strProp("What needs to be done and why"),
 			"verify":       strProp("Commands or checks to verify completion"),
 			"acceptance":   strProp("Acceptance criteria — measurable definition of done"),
 			"priority": map[string]any{
 				"type":        "string",
 				"enum":        []string{"low", "medium", "high", "critical"},
-				"description": "Task priority (default: medium)",
+				"description": "Story priority (default: medium)",
 			},
 		}, "project", "title", "description"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -280,16 +280,198 @@ func main() {
 				priority = model.PriorityMedium
 			}
 
-			var breakdownID *uuid.UUID
-			if s := str(args, "breakdown_id"); s != "" {
+			var featureID *uuid.UUID
+			if s := str(args, "feature_id"); s != "" {
 				if bid, err := uuid.Parse(s); err == nil {
-					breakdownID = &bid
+					featureID = &bid
 				}
 			}
 
-			task, err := st.CreateTask(ctx, store.CreateTaskParams{
+			story, err := st.CreateStory(ctx, store.CreateStoryParams{
 				ProjectID:   proj.ID,
-				BreakdownID: breakdownID,
+				FeatureID: featureID,
+				Title:       str(args, "title"),
+				Description: str(args, "description"),
+				Verify:      str(args, "verify"),
+				Acceptance:  str(args, "acceptance"),
+				Priority:    priority,
+			})
+			if err != nil {
+				return "", err
+			}
+			return toJSON(story), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "update_story",
+		Description: "Update a story's fields. Omitted fields keep their current values. To remove a feature assignment pass feature_id as empty string.",
+		InputSchema: obj(map[string]any{
+			"story_id":      strProp("Story UUID"),
+			"feature_id": strProp("Feature UUID (empty string to remove assignment)"),
+			"title":        strProp("New title"),
+			"description":  strProp("New description"),
+			"verify":       strProp("New verification steps"),
+			"acceptance":   strProp("New acceptance criteria"),
+			"priority": map[string]any{
+				"type": "string",
+				"enum": []string{"low", "medium", "high", "critical"},
+			},
+			"status": map[string]any{
+				"type": "string",
+				"enum": []string{"todo", "claimed", "in_progress", "done", "failed"},
+			},
+		}, "story_id"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			id, err := uuid.Parse(str(args, "story_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid story_id: %w", err)
+			}
+			existing, err := st.GetStory(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			if existing == nil {
+				return "story not found", nil
+			}
+
+			title := str(args, "title")
+			if title == "" {
+				title = existing.Title
+			}
+			description := str(args, "description")
+			if description == "" {
+				description = existing.Description
+			}
+			verify := str(args, "verify")
+			if verify == "" {
+				verify = existing.Verify
+			}
+			acceptance := str(args, "acceptance")
+			if acceptance == "" {
+				acceptance = existing.Acceptance
+			}
+			priority := model.Priority(str(args, "priority"))
+			if priority == "" {
+				priority = existing.Priority
+			}
+			status := model.StoryStatus(str(args, "status"))
+			if status == "" {
+				status = existing.Status
+			}
+
+			var featureID *uuid.UUID
+			if raw, present := args["feature_id"]; present {
+				if s, ok := raw.(string); ok && s != "" {
+					if bid, err := uuid.Parse(s); err == nil {
+						featureID = &bid
+					}
+				}
+				// empty string → featureID stays nil (removes assignment)
+			} else {
+				featureID = existing.FeatureID
+			}
+
+			story, err := st.UpdateStory(ctx, store.UpdateStoryParams{
+				ID:          id,
+				FeatureID: featureID,
+				Title:       title,
+				Description: description,
+				Verify:      verify,
+				Acceptance:  acceptance,
+				Priority:    priority,
+				Status:      status,
+			})
+			if err != nil {
+				return "", err
+			}
+			return toJSON(story), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "delete_story",
+		Description: "Permanently delete a story and all of its tasks.",
+		InputSchema: obj(map[string]any{
+			"story_id": strProp("Story UUID"),
+		}, "story_id"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			id, err := uuid.Parse(str(args, "story_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid story_id: %w", err)
+			}
+			if err := st.DeleteStory(ctx, id); err != nil {
+				return "", err
+			}
+			return "story deleted", nil
+		},
+	})
+
+	// --- Tasks (granular units of work inside a story) ---
+
+	srv.Add(&mcp.Tool{
+		Name:        "list_tasks",
+		Description: "List the granular tasks inside a story (ordered by position), or all tasks in a project (ordered by priority).",
+		InputSchema: obj(map[string]any{
+			"project":  strProp("Project ID (UUID) or key (required unless story_id is given)"),
+			"story_id": strProp("Story UUID to list tasks for (optional)"),
+		}),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			var f store.TaskFilter
+			if s := str(args, "story_id"); s != "" {
+				sid, err := uuid.Parse(s)
+				if err != nil {
+					return "", fmt.Errorf("invalid story_id: %w", err)
+				}
+				f.StoryID = &sid
+			}
+			if p := str(args, "project"); p != "" {
+				proj, err := resolveProject(ctx, st, p)
+				if err != nil {
+					return "", err
+				}
+				if proj == nil {
+					return "project not found", nil
+				}
+				f.ProjectID = &proj.ID
+			}
+			if f.StoryID == nil && f.ProjectID == nil {
+				return "", fmt.Errorf("either project or story_id is required")
+			}
+			tasks, err := st.ListTasks(ctx, f)
+			if err != nil {
+				return "", err
+			}
+			return toJSON(tasks), nil
+		},
+	})
+
+	srv.Add(&mcp.Tool{
+		Name:        "create_task",
+		Description: "Create a granular task inside a story. Tasks are what agents claim and execute; keep them small and independently verifiable.",
+		InputSchema: obj(map[string]any{
+			"story_id":    strProp("Story UUID the task belongs to"),
+			"title":       strProp("Short task title"),
+			"description": strProp("What needs to be done and why"),
+			"verify":      strProp("Commands or checks to verify completion"),
+			"acceptance":  strProp("Acceptance criteria — measurable definition of done"),
+			"priority": map[string]any{
+				"type":        "string",
+				"enum":        []string{"low", "medium", "high", "critical"},
+				"description": "Task priority (default: medium)",
+			},
+		}, "story_id", "title", "description"),
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			sid, err := uuid.Parse(str(args, "story_id"))
+			if err != nil {
+				return "", fmt.Errorf("invalid story_id: %w", err)
+			}
+			priority := model.Priority(str(args, "priority"))
+			if priority == "" {
+				priority = model.PriorityMedium
+			}
+			task, err := st.CreateTask(ctx, store.CreateTaskParams{
+				StoryID:     sid,
 				Title:       str(args, "title"),
 				Description: str(args, "description"),
 				Verify:      str(args, "verify"),
@@ -305,14 +487,14 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "update_task",
-		Description: "Update a task's fields. Omitted fields keep their current values. To remove a breakdown assignment pass breakdown_id as empty string.",
+		Description: "Update a task's fields. Omitted fields keep their current values.",
 		InputSchema: obj(map[string]any{
-			"task_id":      strProp("Task UUID"),
-			"breakdown_id": strProp("Breakdown UUID (empty string to remove assignment)"),
-			"title":        strProp("New title"),
-			"description":  strProp("New description"),
-			"verify":       strProp("New verification steps"),
-			"acceptance":   strProp("New acceptance criteria"),
+			"task_id":     strProp("Task UUID"),
+			"title":       strProp("New title"),
+			"description": strProp("New description"),
+			"verify":      strProp("New verification steps"),
+			"acceptance":  strProp("New acceptance criteria"),
+			"position":    map[string]any{"type": "integer", "description": "New position within the story"},
 			"priority": map[string]any{
 				"type": "string",
 				"enum": []string{"low", "medium", "high", "critical"},
@@ -359,28 +541,20 @@ func main() {
 			if status == "" {
 				status = existing.Status
 			}
-
-			var breakdownID *uuid.UUID
-			if raw, present := args["breakdown_id"]; present {
-				if s, ok := raw.(string); ok && s != "" {
-					if bid, err := uuid.Parse(s); err == nil {
-						breakdownID = &bid
-					}
-				}
-				// empty string → breakdownID stays nil (removes assignment)
-			} else {
-				breakdownID = existing.BreakdownID
+			position := existing.Position
+			if raw, ok := args["position"].(float64); ok {
+				position = int(raw)
 			}
 
 			task, err := st.UpdateTask(ctx, store.UpdateTaskParams{
 				ID:          id,
-				BreakdownID: breakdownID,
 				Title:       title,
 				Description: description,
 				Verify:      verify,
 				Acceptance:  acceptance,
 				Priority:    priority,
 				Status:      status,
+				Position:    position,
 			})
 			if err != nil {
 				return "", err

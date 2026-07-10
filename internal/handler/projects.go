@@ -11,7 +11,7 @@ import (
 	"github.com/angeleon/starsbeyond/internal/store"
 )
 
-// ProjectList renders the dashboard with all projects and their task counts.
+// ProjectList renders the dashboard with all projects and their story counts.
 // GET /
 func (h *Handlers) ProjectList(w http.ResponseWriter, r *http.Request) {
 	projects, err := h.store.ListProjects(r.Context())
@@ -22,7 +22,7 @@ func (h *Handlers) ProjectList(w http.ResponseWriter, r *http.Request) {
 	h.templates.ExecuteTemplate(w, "index.html", map[string]any{"Projects": projects})
 }
 
-// ProjectDetail renders a single project with its breakdowns and tasks.
+// ProjectDetail renders a single project with its features and stories.
 // GET /projects/{id}
 func (h *Handlers) ProjectDetail(w http.ResponseWriter, r *http.Request) {
 	project, err := resolveProject(r.Context(), h.store, chi.URLParam(r, "id"))
@@ -31,21 +31,21 @@ func (h *Handlers) ProjectDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	breakdowns, err := h.store.ListBreakdowns(r.Context(), project.ID)
+	features, err := h.store.ListFeatures(r.Context(), project.ID)
 	if err != nil {
-		http.Error(w, "failed to list breakdowns: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "failed to list features: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	tasks, err := h.store.ListTasks(r.Context(), store.TaskFilter{ProjectID: &project.ID})
+	stories, err := h.store.ListStories(r.Context(), store.StoryFilter{ProjectID: &project.ID})
 	if err != nil {
-		http.Error(w, "failed to list tasks: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "failed to list stories: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	bdTitles := make(map[string]string, len(breakdowns))
-	for _, bd := range breakdowns {
-		bdTitles[bd.ID.String()] = bd.Title
+	featureTitles := make(map[string]string, len(features))
+	for _, ft := range features {
+		featureTitles[ft.ID.String()] = ft.Title
 	}
 
 	contextFiles, err := h.store.ListContextFiles(r.Context(), &project.ID)
@@ -63,9 +63,9 @@ func (h *Handlers) ProjectDetail(w http.ResponseWriter, r *http.Request) {
 	h.templates.ExecuteTemplate(w, "project.html", map[string]any{
 		"Title":           project.Name,
 		"Project":         project,
-		"Breakdowns":      breakdowns,
-		"Tasks":           tasks,
-		"BreakdownTitles": bdTitles,
+		"Features":      features,
+		"Stories":           stories,
+		"FeatureTitles": featureTitles,
 		"ContextFiles":    contextFiles,
 		"Skills":          skills,
 	})

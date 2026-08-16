@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/angeleon/starsbeyond/internal/agentsmd"
 	"github.com/angeleon/starsbeyond/internal/mcp"
 	"github.com/angeleon/starsbeyond/internal/model"
 	"github.com/angeleon/starsbeyond/internal/store"
@@ -61,9 +61,11 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "get_project_context",
-		Description: "Get the full context for a project as AGENTS.md: overview, context files, skills, and story workflow instructions.",
+		Description: "Get the full context for a project as AGENTS.md: overview, context files, skills, and task workflow instructions. Pass your session id so later claim_task calls don't resend what you fetched here.",
 		InputSchema: obj(map[string]any{
 			"project": strProp("Project ID (UUID) or key, e.g. 'sb'"),
+			"session": strProp("Session/conversation id for context dedup (optional but recommended)"),
+			"agent":   strProp("Agent identifier (optional, recorded with the session)"),
 		}, "project"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			proj, err := resolveProject(ctx, st, str(args, "project"))
@@ -77,7 +79,12 @@ func main() {
 			projectCtx, _ := st.ListContextFiles(ctx, &proj.ID)
 			globalSkills, _ := st.ListSkills(ctx, nil)
 			projectSkills, _ := st.ListSkills(ctx, &proj.ID)
-			return buildAgentsMD(proj, globalCtx, projectCtx, globalSkills, projectSkills), nil
+			if session := str(args, "session"); session != "" {
+				if err := st.RecordProjectContextDelivery(ctx, session, str(args, "agent"), proj.ID); err != nil {
+					log.Printf("record context delivery: %v", err)
+				}
+			}
+			return agentsmd.BuildFull(proj, globalCtx, projectCtx, globalSkills, projectSkills, agentsmd.WorkflowMCP()), nil
 		},
 	})
 
@@ -85,7 +92,7 @@ func main() {
 		Name:        "list_stories",
 		Description: "List stories for a project ordered by priority. Optionally filter to a specific feature.",
 		InputSchema: obj(map[string]any{
-			"project":      strProp("Project ID (UUID) or key"),
+			"project":    strProp("Project ID (UUID) or key"),
 			"feature_id": strProp("Feature UUID to filter by (optional)"),
 		}, "project"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -181,11 +188,12 @@ func main() {
 
 	srv.Add(&mcp.Tool{
 		Name:        "claim_task",
-		Description: "Atomically claim a task for this agent; the parent story moves to in_progress. Returns an error if another agent already claimed it. Always call this before starting work on a task.",
+		Description: "Atomically claim a task for this agent; the parent story moves to in_progress. Returns an error if another agent already claimed it. Always call this before starting work on a task. The response includes only the project context and skills your session has not seen yet — full on the first claim, deltas afterwards.",
 		InputSchema: obj(map[string]any{
 			"task_id": strProp("Task UUID to claim"),
 			"agent":   strProp("Agent identifier, e.g. 'claude-sonnet-4-6' or a custom name"),
-		}, "task_id", "agent"),
+			"session": strProp("Session/conversation id — reuse the same value for every claim in one conversation, use a fresh value in a new conversation; pass your agent name if you have no session concept"),
+		}, "task_id", "agent", "session"),
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			id, err := uuid.Parse(str(args, "task_id"))
 			if err != nil {
@@ -198,7 +206,18 @@ func main() {
 			if task == nil {
 				return "", fmt.Errorf("task already claimed or not found")
 			}
-			return toJSON(task), nil
+			resp := map[string]any{"task": task}
+			// The claim already happened — context delivery is best effort.
+			delta, derr := st.DeliverTaskContext(ctx, str(args, "session"), str(args, "agent"), task)
+			if derr != nil {
+				resp["context_error"] = derr.Error()
+			} else {
+				resp["context"] = map[string]any{
+					"full_project_context": delta.FullProject,
+					"markdown":             agentsmd.BuildDelta(delta, agentsmd.WorkflowMCP()),
+				}
+			}
+			return toJSON(resp), nil
 		},
 	})
 
@@ -302,68 +321,4 @@ func obj(properties map[string]any, required ...string) map[string]any {
 
 func strProp(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
-}
-
-func buildAgentsMD(
-	p *model.Project,
-	globalCtx, projectCtx []model.ContextFile,
-	globalSkills, projectSkills []model.Skill,
-) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "# AGENTS.md — %s\n\n", p.Name)
-	b.WriteString("## Project Overview\n\n")
-	fmt.Fprintf(&b, "**Name:** %s\n", p.Name)
-	if p.Key != nil {
-		fmt.Fprintf(&b, "**Key:** %s\n", *p.Key)
-	}
-	if p.Description != "" {
-		fmt.Fprintf(&b, "**Description:** %s\n", p.Description)
-	}
-	if p.RepoPath != "" {
-		fmt.Fprintf(&b, "**Repo:** %s\n", p.RepoPath)
-	}
-	if len(p.Languages) > 0 {
-		fmt.Fprintf(&b, "**Languages:** %s\n", strings.Join(p.Languages, ", "))
-	}
-	b.WriteString("\n")
-
-	if len(globalCtx) > 0 {
-		b.WriteString("## Global Context\n\n")
-		for _, cf := range globalCtx {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
-		}
-	}
-	if len(projectCtx) > 0 {
-		b.WriteString("## Project Context\n\n")
-		for _, cf := range projectCtx {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
-		}
-	}
-	if len(globalSkills) > 0 {
-		b.WriteString("## Global Skills\n\n")
-		for _, sk := range globalSkills {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
-		}
-	}
-	if len(projectSkills) > 0 {
-		b.WriteString("## Project Skills\n\n")
-		for _, sk := range projectSkills {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
-		}
-	}
-
-	b.WriteString("## Task Workflow (MCP Tools)\n\n")
-	b.WriteString("Work is organised as project → feature → story → task; you claim and execute tasks. ")
-	b.WriteString("The parent story tracks progress automatically: your first claim moves it to in_progress, ")
-	b.WriteString("and completing its last open task marks it done.\n\n")
-	b.WriteString("Use these MCP tools (starsbeyond-agent server):\n\n")
-	b.WriteString("1. `next_task` — get the highest-priority unclaimed task\n")
-	b.WriteString("2. `claim_task` — atomically claim it before starting work\n")
-	b.WriteString("3. `progress_task` — append notes as you discover things\n")
-	b.WriteString("4. `complete_task` — mark done with a result summary\n")
-	b.WriteString("5. `fail_task` — mark failed with an explanation\n")
-	b.WriteString("\nUse `list_stories` and `list_tasks` to see how your task fits the bigger picture.\n")
-
-	return b.String()
 }

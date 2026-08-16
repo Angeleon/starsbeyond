@@ -13,9 +13,20 @@ Work is organised as **project → feature → story → task**:
 
 Story status rolls up from its tasks automatically: claiming a task moves a not-yet-started story to `in_progress`; completing the story's last open task marks it `done`. A failed task does **not** fail the story — a planner resolves it via `update_story` (the manual override). Stories with zero tasks are never claimable; a planner must decompose them first.
 
+**Session-scoped context delivery:** every `claim_task` response includes a context bundle containing only what your session has not seen — the first claim delivers the full project context (overview, context files, skills, workflow) plus your story's details; later claims in the same session deliver only new or changed items (content is hash-tracked, so edits re-deliver). Pass the same `session` id with every claim in one conversation and a fresh one in a new conversation. Delivery records live in the `context_deliveries` collection (30-day GC TTL).
+
 ## MCP Configuration
 
-Two MCP servers are provided. Add them to your `opencode.json`:
+**One-command setup:** the [agent plugin](plugin/README.md) installs the MCP
+servers plus `starsbeyond-work` / `starsbeyond-plan` skills (open Agent Skills
+format) for OpenCode, Claude Code, or any MCP-capable client:
+
+```bash
+./plugin/install.sh          # every detected client, globally
+./plugin/install.sh --help   # per-client and per-project options
+```
+
+Alternatively, configure manually. Two MCP servers are provided. Add them to your `opencode.json`:
 
 ```json
 {
@@ -54,11 +65,11 @@ Tools for agents executing tasks:
 | Tool | Purpose |
 |------|---------|
 | `list_projects` | All projects with story counts |
-| `get_project_context` | Full project context as AGENTS.md (context files, skills, overview) |
+| `get_project_context` | Full project context as AGENTS.md; pass `session` so later claims don't resend it |
 | `list_stories` | Stories for a project ordered by priority, optionally filtered by feature |
 | `list_tasks` | Tasks inside a story (by position) or across a project (by priority) |
 | `next_task` | Highest-priority unclaimed task; filter by project or language |
-| `claim_task` | Atomically claim a task — fails if already taken; parent story moves to in_progress |
+| `claim_task` | Atomically claim a task (requires `session`) — fails if already taken; parent story moves to in_progress; response includes the session's unseen context |
 | `progress_task` | Append a note to the task's result log while working |
 | `complete_task` | Mark done with a result summary; completing the story's last open task completes the story |
 | `fail_task` | Mark failed with an explanation; the story is left for a planner to resolve |
@@ -88,9 +99,9 @@ Tools for planning agents managing work:
 
 When assigned to work on a project, follow this sequence:
 
-1. **Get context** — call `get_project_context` with the project key to read the AGENTS.md for that project (context files, coding conventions, skills)
+1. **Get context** (optional) — `claim_task` delivers context automatically; call `get_project_context` (with your session id) only when you want the full picture up front
 2. **Find work** — call `next_task` to get the highest-priority unclaimed task
-3. **Claim it** — call `claim_task` immediately with your agent identifier before starting; this is atomic and prevents two agents from working on the same task
+3. **Claim it** — call `claim_task` immediately with your agent identifier and session id before starting; this is atomic and prevents two agents from working on the same task. Read the `context` field of the response — it contains everything relevant that you haven't seen this session
 4. **Work** — do the task; call `progress_task` to log findings and intermediate steps as you go; `list_stories`/`list_tasks` show how your task fits the bigger picture
 5. **Finish** — call `complete_task` with a result summary, or `fail_task` with a clear explanation of what went wrong and what was tried
 

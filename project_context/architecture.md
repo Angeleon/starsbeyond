@@ -10,6 +10,8 @@
 
 Project → **Feature** → **Story** → **Task**. Features group stories; stories carry verify/acceptance criteria; tasks are the granular units agents claim and execute. Story status rolls up from tasks (claim → in_progress, last task done → done); `UpdateStory` is the manual override.
 
+Claim responses carry **session-scoped context**: `DeliverTaskContext` diffs the project+global context files/skills (and the parent story) against what the session has already been sent (`context_deliveries` ledger, sha256 content hashes) and returns only the delta; `internal/agentsmd` renders it as markdown. `RecordProjectContextDelivery` marks a full explicit fetch as seen.
+
 ## Directory layout
 
 ```
@@ -30,6 +32,8 @@ internal/
     mongodb.go                   MongoDB implementation of Store (Mongo struct)
   model/
     model.go                     Plain Go structs: Project, Feature, Story, Task, ProjectWithCounts + enums
+  agentsmd/
+    agentsmd.go                  Shared AGENTS.md/context-delta markdown builder (BuildFull, BuildDelta)
   mcp/
     server.go                    Newline-delimited JSON-RPC 2.0 MCP stdio server
 web/templates/
@@ -73,12 +77,12 @@ DELETE /tasks/{id}               TaskDelete
 
 GET  /api/projects/{id}          AgentGetProject
 GET  /api/tasks/next             AgentNextTask
-POST /api/tasks/{id}/claim       AgentClaimTask       ← parent story → in_progress
+POST /api/tasks/{id}/claim       AgentClaimTask       ← body {agent, session}; returns {task, context}; story → in_progress
 POST /api/tasks/{id}/progress    AgentProgressTask
 POST /api/tasks/{id}/done        AgentDoneTask        ← last open task done → story done
 POST /api/tasks/{id}/fail        AgentFailTask
 POST /api/stories/{id}/tasks     AgentCreateTask
-GET  /api/projects/{id}/context  AgentGetContext
+GET  /api/projects/{id}/context  AgentGetContext      ← ?session=&agent= records the delivery
 ```
 
 ## Key types
@@ -139,6 +143,10 @@ type Store interface {
     UpdateTask(ctx, UpdateTaskParams) (*Task, error)
     DeleteTask(ctx, id uuid.UUID) error
 
+    // Session-scoped context delivery
+    DeliverTaskContext(ctx, session, agent string, task *Task) (*ContextDelta, error)
+    RecordProjectContextDelivery(ctx, session, agent string, projectID uuid.UUID) error
+
     // Agent ops on tasks, with story rollup
     NextClaimableTask(ctx, ClaimFilter) (*Task, error)
     ClaimTask(ctx, id uuid.UUID, agentID string) (*Task, error)
@@ -167,6 +175,7 @@ go.mongodb.org/mongo-driver/v2        MongoDB driver (primary store)
 | context_files  | _id, project_id (absent = global)           |
 | skills         | _id, project_id (absent = global)           |
 | schema_migrations | _id = marker name (hierarchy_step_N), applied_at |
+| context_deliveries | _id = session/kind/item_id, session, hash, delivered_at (TTL 30d GC) |
 
 Archived (recoverable, safe to drop later): `breakdowns` (pre-rename features), `tasks_legacy` (pre-rename stories).
 

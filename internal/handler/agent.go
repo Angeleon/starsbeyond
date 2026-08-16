@@ -2,13 +2,12 @@ package handler
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/angeleon/starsbeyond/internal/agentsmd"
 	"github.com/angeleon/starsbeyond/internal/model"
 	"github.com/angeleon/starsbeyond/internal/store"
 )
@@ -60,8 +59,9 @@ func (h *Handlers) AgentNextTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // AgentClaimTask atomically claims a task for an agent. The parent story
-// moves to in_progress.
-// POST /api/tasks/{id}/claim   body: {"agent":"junior-dev"}
+// moves to in_progress. The response carries the context the session has not
+// seen yet — full on the first claim, deltas afterwards.
+// POST /api/tasks/{id}/claim   body: {"agent":"junior-dev","session":"conv-42"}
 func (h *Handlers) AgentClaimTask(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -70,11 +70,15 @@ func (h *Handlers) AgentClaimTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Agent string `json:"agent"`
+		Agent   string `json:"agent"`
+		Session string `json:"session"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid JSON body")
 		return
+	}
+	if body.Session == "" {
+		body.Session = body.Agent
 	}
 
 	task, err := h.store.ClaimTask(r.Context(), id, body.Agent)
@@ -86,7 +90,23 @@ func (h *Handlers) AgentClaimTask(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusConflict, "task already claimed")
 		return
 	}
-	respondJSON(w, http.StatusOK, task)
+
+	resp := map[string]any{"task": task}
+	// The claim already happened — context delivery is best effort.
+	delta, derr := h.store.DeliverTaskContext(r.Context(), body.Session, body.Agent, task)
+	if derr != nil {
+		resp["context_error"] = derr.Error()
+	} else {
+		workflow := ""
+		if delta.FullProject {
+			workflow = agentsmd.WorkflowHTTP(delta.Overview)
+		}
+		resp["context"] = map[string]any{
+			"full_project_context": delta.FullProject,
+			"markdown":             agentsmd.BuildDelta(delta, workflow),
+		}
+	}
+	respondJSON(w, http.StatusOK, resp)
 }
 
 // AgentProgressTask appends a progress note to a task's result field.
@@ -198,6 +218,14 @@ func (h *Handlers) AgentGetContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if session := r.URL.Query().Get("session"); session != "" {
+		agent := r.URL.Query().Get("agent")
+		if err := h.store.RecordProjectContextDelivery(r.Context(), session, agent, project.ID); err != nil {
+			respondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
 	type section struct {
 		ContextFiles []model.ContextFile `json:"context_files"`
 		Skills       []model.Skill       `json:"skills"`
@@ -212,93 +240,8 @@ func (h *Handlers) AgentGetContext(w http.ResponseWriter, r *http.Request) {
 			ContextFiles: projectContext,
 			Skills:       projectSkills,
 		},
-		"agents_md": buildAgentsMD(project, globalContext, projectContext, globalSkills, projectSkills),
+		"agents_md": agentsmd.BuildFull(project, globalContext, projectContext, globalSkills, projectSkills, agentsmd.WorkflowHTTP(project)),
 	})
-}
-
-func buildAgentsMD(
-	p *model.Project,
-	globalCtx, projectCtx []model.ContextFile,
-	globalSkills, projectSkills []model.Skill,
-) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "# AGENTS.md — %s\n\n", p.Name)
-
-	// Project overview
-	b.WriteString("## Project Overview\n\n")
-	fmt.Fprintf(&b, "**Name:** %s\n", p.Name)
-	if p.Key != nil {
-		fmt.Fprintf(&b, "**Key:** %s\n", *p.Key)
-	}
-	if p.Description != "" {
-		fmt.Fprintf(&b, "**Description:** %s\n", p.Description)
-	}
-	if p.RepoPath != "" {
-		fmt.Fprintf(&b, "**Repo:** %s\n", p.RepoPath)
-	}
-	if len(p.Languages) > 0 {
-		fmt.Fprintf(&b, "**Languages:** %s\n", strings.Join(p.Languages, ", "))
-	}
-	b.WriteString("\n")
-
-	// Global context
-	if len(globalCtx) > 0 {
-		b.WriteString("## Global Context\n\n")
-		for _, cf := range globalCtx {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
-		}
-	}
-
-	// Project-specific context
-	if len(projectCtx) > 0 {
-		b.WriteString("## Project Context\n\n")
-		for _, cf := range projectCtx {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", cf.Name, cf.Body)
-		}
-	}
-
-	// Global skills
-	if len(globalSkills) > 0 {
-		b.WriteString("## Global Skills\n\n")
-		for _, sk := range globalSkills {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
-		}
-	}
-
-	// Project-specific skills
-	if len(projectSkills) > 0 {
-		b.WriteString("## Project Skills\n\n")
-		for _, sk := range projectSkills {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", sk.Name, sk.Body)
-		}
-	}
-
-	// Starsbeyond API reference
-	b.WriteString("## Starsbeyond Task API\n\n")
-	b.WriteString("Work is organised as project → feature → story → task. Agents claim and execute tasks; ")
-	b.WriteString("the parent story tracks progress automatically (first claim moves it to in_progress, ")
-	b.WriteString("completing its last open task marks it done).\n\n")
-	b.WriteString("```\n")
-	if p.Key != nil {
-		fmt.Fprintf(&b, "# Get next available task\nGET /api/tasks/next?project=%s\n\n", *p.Key)
-	} else {
-		fmt.Fprintf(&b, "# Get next available task\nGET /api/tasks/next?project=%s\n\n", p.ID)
-	}
-	b.WriteString("# Claim a task (replace <id> and <agent-name>)\n")
-	b.WriteString("POST /api/tasks/<id>/claim\n{\"agent\": \"<agent-name>\"}\n\n")
-	b.WriteString("# Report progress\n")
-	b.WriteString("POST /api/tasks/<id>/progress\n{\"note\": \"...\"}\n\n")
-	b.WriteString("# Mark done\n")
-	b.WriteString("POST /api/tasks/<id>/done\n{\"result\": \"...\"}\n\n")
-	b.WriteString("# Mark failed\n")
-	b.WriteString("POST /api/tasks/<id>/fail\n{\"error\": \"...\"}\n\n")
-	b.WriteString("# Create a new task inside a story\n")
-	b.WriteString("POST /api/stories/<story-id>/tasks\n")
-	b.WriteString("{\"title\": \"\", \"description\": \"\", \"verify\": \"\", \"acceptance\": \"\", \"priority\": \"medium\"}\n")
-	b.WriteString("```\n")
-
-	return b.String()
 }
 
 // AgentCreateTask lets an agent add a granular task to a story.

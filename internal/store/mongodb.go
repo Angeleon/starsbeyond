@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -71,6 +74,20 @@ func (m *Mongo) ensureIndexes(ctx context.Context) error {
 			col: "tasks",
 			model: mongo.IndexModel{
 				Keys: bson.D{{Key: "story_id", Value: 1}, {Key: "position", Value: 1}},
+			},
+		},
+		{
+			col: "context_deliveries",
+			model: mongo.IndexModel{
+				Keys: bson.D{{Key: "session", Value: 1}},
+			},
+		},
+		{
+			// GC of dead sessions only — freshness is per-session, not time-based.
+			col: "context_deliveries",
+			model: mongo.IndexModel{
+				Keys:    bson.D{{Key: "delivered_at", Value: 1}},
+				Options: options.Index().SetExpireAfterSeconds(30 * 24 * 3600),
 			},
 		},
 	}
@@ -769,6 +786,171 @@ func (m *Mongo) DeleteTask(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("store.DeleteTask: %w", err)
 	}
 	return nil
+}
+
+// --- Context delivery ------------------------------------------------------------
+
+type deliveryDoc struct {
+	ID          string    `bson:"_id"` // <session>/<kind>/<item_id>
+	Session     string    `bson:"session"`
+	Agent       string    `bson:"agent"`
+	Kind        string    `bson:"kind"`
+	ItemID      string    `bson:"item_id"`
+	Hash        string    `bson:"hash"`
+	DeliveredAt time.Time `bson:"delivered_at"`
+}
+
+func contentHash(parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func overviewHash(p *model.Project) string {
+	key := ""
+	if p.Key != nil {
+		key = *p.Key
+	}
+	return contentHash(key, p.Name, p.Description, p.RepoPath, strings.Join(p.Languages, ","))
+}
+
+// deliveredHashes returns kind/item_id → hash for everything this session has
+// already been sent.
+func (m *Mongo) deliveredHashes(ctx context.Context, session string) (map[string]string, error) {
+	cursor, err := m.col("context_deliveries").Find(ctx, bson.D{{Key: "session", Value: session}})
+	if err != nil {
+		return nil, fmt.Errorf("store.deliveredHashes: %w", err)
+	}
+	defer cursor.Close(ctx)
+	var docs []deliveryDoc
+	if err := cursor.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("store.deliveredHashes decode: %w", err)
+	}
+	seen := make(map[string]string, len(docs))
+	for _, d := range docs {
+		seen[d.Kind+"/"+d.ItemID] = d.Hash
+	}
+	return seen, nil
+}
+
+func (m *Mongo) recordDeliveries(ctx context.Context, session, agent string, docs []deliveryDoc) error {
+	now := time.Now()
+	for i := range docs {
+		docs[i].ID = session + "/" + docs[i].Kind + "/" + docs[i].ItemID
+		docs[i].Session = session
+		docs[i].Agent = agent
+		docs[i].DeliveredAt = now
+		_, err := m.col("context_deliveries").ReplaceOne(ctx,
+			bson.D{{Key: "_id", Value: docs[i].ID}}, docs[i],
+			options.Replace().SetUpsert(true))
+		if err != nil {
+			return fmt.Errorf("store.recordDeliveries: %w", err)
+		}
+	}
+	return nil
+}
+
+// projectContextItems loads the full relevant set for a project: overview,
+// global + project context files, global + project skills.
+func (m *Mongo) projectContextItems(ctx context.Context, projectID uuid.UUID) (*model.Project, []model.ContextFile, []model.Skill, error) {
+	proj, err := m.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if proj == nil {
+		return nil, nil, nil, fmt.Errorf("project %s not found", projectID)
+	}
+	globalCtx, err := m.ListContextFiles(ctx, nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	projectCtx, err := m.ListContextFiles(ctx, &projectID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	globalSkills, err := m.ListSkills(ctx, nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	projectSkills, err := m.ListSkills(ctx, &projectID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return proj, append(globalCtx, projectCtx...), append(globalSkills, projectSkills...), nil
+}
+
+func (m *Mongo) DeliverTaskContext(ctx context.Context, session, agent string, task *model.Task) (*ContextDelta, error) {
+	proj, files, skills, err := m.projectContextItems(ctx, task.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("store.DeliverTaskContext: %w", err)
+	}
+	seen, err := m.deliveredHashes(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+
+	delta := &ContextDelta{}
+	var pending []deliveryDoc
+
+	if h := overviewHash(proj); seen["overview/"+proj.ID.String()] != h {
+		delta.FullProject = true
+		delta.Overview = proj
+		pending = append(pending, deliveryDoc{Kind: "overview", ItemID: proj.ID.String(), Hash: h})
+	}
+	for _, cf := range files {
+		if h := contentHash(cf.Name, cf.Body); seen["context_file/"+cf.ID.String()] != h {
+			delta.ContextFiles = append(delta.ContextFiles, cf)
+			pending = append(pending, deliveryDoc{Kind: "context_file", ItemID: cf.ID.String(), Hash: h})
+		}
+	}
+	for _, sk := range skills {
+		if h := contentHash(sk.Name, sk.Body); seen["skill/"+sk.ID.String()] != h {
+			delta.Skills = append(delta.Skills, sk)
+			pending = append(pending, deliveryDoc{Kind: "skill", ItemID: sk.ID.String(), Hash: h})
+		}
+	}
+
+	story, err := m.GetStory(ctx, task.StoryID)
+	if err != nil {
+		return nil, fmt.Errorf("store.DeliverTaskContext story: %w", err)
+	}
+	if story != nil {
+		featureTitle := ""
+		if story.FeatureID != nil {
+			if ft, err := m.GetFeature(ctx, *story.FeatureID); err == nil && ft != nil {
+				featureTitle = ft.Title
+			}
+		}
+		h := contentHash(story.Title, story.Description, story.Verify, story.Acceptance, featureTitle)
+		if seen["story/"+story.ID.String()] != h {
+			delta.Story = story
+			delta.FeatureTitle = featureTitle
+			pending = append(pending, deliveryDoc{Kind: "story", ItemID: story.ID.String(), Hash: h})
+		}
+	}
+
+	if err := m.recordDeliveries(ctx, session, agent, pending); err != nil {
+		return nil, err
+	}
+	return delta, nil
+}
+
+func (m *Mongo) RecordProjectContextDelivery(ctx context.Context, session, agent string, projectID uuid.UUID) error {
+	proj, files, skills, err := m.projectContextItems(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("store.RecordProjectContextDelivery: %w", err)
+	}
+	pending := []deliveryDoc{{Kind: "overview", ItemID: proj.ID.String(), Hash: overviewHash(proj)}}
+	for _, cf := range files {
+		pending = append(pending, deliveryDoc{Kind: "context_file", ItemID: cf.ID.String(), Hash: contentHash(cf.Name, cf.Body)})
+	}
+	for _, sk := range skills {
+		pending = append(pending, deliveryDoc{Kind: "skill", ItemID: sk.ID.String(), Hash: contentHash(sk.Name, sk.Body)})
+	}
+	return m.recordDeliveries(ctx, session, agent, pending)
 }
 
 func (m *Mongo) NextClaimableTask(ctx context.Context, f ClaimFilter) (*model.Task, error) {

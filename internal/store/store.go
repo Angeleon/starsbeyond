@@ -48,6 +48,14 @@ type Store interface {
 	CompleteTask(ctx context.Context, id uuid.UUID, result string) (*model.Task, error)
 	FailTask(ctx context.Context, id uuid.UUID, errMsg string) (*model.Task, error)
 
+	// Context delivery — session-scoped dedup of what an agent has already
+	// been sent. DeliverTaskContext returns only the items this session has
+	// not seen (or whose content changed) and records them as delivered.
+	// RecordProjectContextDelivery marks the whole project context as
+	// delivered (used when an agent explicitly fetches it in full).
+	DeliverTaskContext(ctx context.Context, session, agent string, task *model.Task) (*ContextDelta, error)
+	RecordProjectContextDelivery(ctx context.Context, session, agent string, projectID uuid.UUID) error
+
 	// Context files
 	ListContextFiles(ctx context.Context, projectID *uuid.UUID) ([]model.ContextFile, error)
 	GetContextFile(ctx context.Context, id uuid.UUID) (*model.ContextFile, error)
@@ -151,6 +159,17 @@ type TaskFilter struct {
 type ClaimFilter struct {
 	ProjectID *uuid.UUID
 	Language  *string
+}
+
+// ContextDelta is what a session has not yet been sent. ContextFiles and
+// Skills mix global and project items; partition by ProjectID == nil.
+type ContextDelta struct {
+	FullProject  bool                // overview was (re)delivered — first claim in this session
+	Overview     *model.Project      // set when FullProject
+	ContextFiles []model.ContextFile // new or changed
+	Skills       []model.Skill       // new or changed
+	Story        *model.Story        // parent story, when new or changed for this session
+	FeatureTitle string              // set alongside Story when the story has a feature
 }
 
 type CreateContextFileParams struct {

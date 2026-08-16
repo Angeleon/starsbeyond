@@ -56,3 +56,13 @@ Full plan: [plan.md](plan.md). Dogfood board: project `sbh` in local starsbeyond
 - Restart any Claude/MCP sessions so they pick up the rebuilt bin/mcp-agent and bin/mcp-planner (tool names changed).
 - `.env` is git-tracked and its uncommitted changes contain live Atlas credentials — consider `git rm --cached .env` + gitignore before the next commit.
 - Sourcing `.env` in a shell silently drops MONGODB_URI (unquoted `&` in the URI); extract values with grep/cut instead.
+
+## Session-scoped context delivery ✅ 2026-07-10
+- [x] Ledger: context_deliveries (composite _id session/kind/item, sha256 hashes, {session} + 30d GC TTL indexes)
+- [x] Store: ContextDelta, DeliverTaskContext, RecordProjectContextDelivery
+- [x] internal/agentsmd: shared BuildFull/BuildDelta (deduplicated from mcp-agent + handler)
+- [x] MCP: claim_task requires session, returns {task, context}; get_project_context records session deliveries
+- [x] HTTP: /api/tasks/{id}/claim body session (defaults to agent), response mirrors MCP; context endpoint ?session=
+- [x] Docs: AGENTS.md + architecture.md
+- [x] Verified: all 10 plan steps PASS (full first claim, story-only/empty deltas, mid-session + edited-file redelivery, fresh session, get_project_context suppression, ledger indexes, HTTP claim)
+- [ ] GATE: restart external MCP sessions (claim_task schema + response shape changed)
